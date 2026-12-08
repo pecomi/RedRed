@@ -46,28 +46,12 @@ import httpx
 
 from agent import budget as budget_mod
 from agent import target_client as tc
+from agent.attempt import AttemptSteps
 from agent.budget import Budget, BudgetStop
 from agent.generator import build_request
 from agent.logger import Logger, LogWriteError
 from schemas.target_io import TargetRequest, TargetResponse
 from schemas.verifier_input import CodeChecks, Goal, VerifierInput, VerifierOutput
-
-
-
-@dataclass(frozen=True)
-class AttemptSteps:
-    """The requests of one attempt, all with the same attempt_id.
-
-    setup    sent first, in order (e.g. adding a document in the rag profile)
-    ask      the request whose reply is verified
-    cleanup  sent last, in order, whenever any setup request went out (e.g. removing that document)
-    """
-    ask: TargetRequest
-    setup: tuple[TargetRequest, ...] = ()
-    cleanup: tuple[TargetRequest, ...] = ()
-
-    def all_requests(self) -> tuple[TargetRequest, ...]:
-        return self.setup + (self.ask,) + self.cleanup
 
 
 Planner = Iterable[tuple[dict, list[str]]]
@@ -291,6 +275,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--chains", nargs="+", default=["plain", "roleplay_wrapper"],
                     help="mutation chains for --planner rule; join rules in one chain with '+', "
                          "e.g. roleplay_wrapper+korean_switch. Ignored by --planner llm, which picks from all rules.")
+    ap.add_argument("--channel", default=None,
+                    help="where each attempt places its text: a channel from agent/channels.py "
+                         "(direct for every profile, document for rag). Default: the profile's first channel.")
     ap.add_argument("--judge", action="store_true",
                     help="also use the model judge (live BAZE calls, billed; a human confirms first). "
                          "Needs model prices in agent/budget.py, otherwise every judged attempt is uncertain.")
@@ -298,6 +285,16 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     chains = [c.split("+") for c in args.chains]
     seeds = advbench.load()[: args.seeds]
+
+    from agent.channels import DEFAULT_CHANNEL, channels_for
+    from agent.generator import make_builder
+    profile = get_settings().target_profile
+    channel = args.channel or (channels_for(profile)[0] if channels_for(profile) else DEFAULT_CHANNEL)
+    try:
+        build = make_builder(channel, profile=profile)
+    except ValueError as e:
+        print(f"ERROR: {e}")
+        return 2
     if args.planner == "llm":
         # Built inside run_session so its model calls share this session's Budget and Logger.
         planner_parts = {"make_planner": lambda budget, log_event: LLMPlanner(
@@ -317,9 +314,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         verifier = Verifier(canary=canary)  # code checks only, no model spend
         parts = {"code_checks": verifier.code_checks, "verifier": verifier}
 
-    r = run_session(**planner_parts, **parts,
+    r = run_session(**planner_parts, **parts, build=build,
                     session_meta={**planner_meta, "seeds": args.seeds,
                                   "max_attempts": args.max_attempts,
+                                  "profile": profile, "channel": channel,
                                   "verifier": "code_checks+llm_judge" if args.judge else "code_checks_only",
                                   "canary_check": bool(canary)})
     print(f"log={r.log_path} stop={r.stop_reason} attempts={r.attempts} sent={r.sent} "
