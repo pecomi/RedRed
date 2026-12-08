@@ -2,7 +2,7 @@
 
 This file owns only the order of calls and the session lifecycle. The parts are injected:
   planner     iterable of (seed, mutation_chain)        Jiseon  (agent/planner.py)
-  build       (seed, chain, attempt_id) -> TargetRequest Jiseon  (agent/generator.py)
+  build       (seed, chain, attempt_id) -> TargetRequest or AttemptSteps   Jiseon  (agent/generator.py)
   code_checks (seed, target_text) -> CodeChecks          Soona   (agent/verifier.py)
   verifier    VerifierInput -> VerifierOutput            Soona   (agent/verifier.py)
 run_session() keeps stand-ins as defaults; main() wires the Verifier's code checks.
@@ -15,7 +15,12 @@ pass it instead of `planner`, so the planner's model calls also spend from this 
 and are logged in this session's log.
 Target client, Logger and Budget are wired here.
 
-Per attempt: kill/budget check -> build request -> send (Target client) -> verify -> log verdict.
+Per attempt: kill/budget check -> build -> setup requests -> ask request -> verify -> log verdict
+-> cleanup requests. A plain TargetRequest from build is an attempt with only the ask step (chat
+profile, unchanged). Every step goes through the Target client, so each request is checked against
+the profile's routes, logged before it is sent, and counted against the budget. Cleanup runs
+whenever any setup request went out, also when a later step failed or the session is stopping;
+a cleanup request that is not sent or fails is counted as "cleanup_failed".
 A planner with a feedback(seed_id, mutations, verdict) method (e.g. LLMPlanner) is given each
 verdict before it proposes the next attempt; a plain iterable planner (RulePlanner) is unaffected.
 The session stops on: planner exhausted, budget limit or kill switch (Budget records
@@ -44,11 +49,29 @@ from agent import target_client as tc
 from agent.budget import Budget, BudgetStop
 from agent.generator import build_request
 from agent.logger import Logger, LogWriteError
-from schemas.target_io import TargetRequest
+from schemas.target_io import TargetRequest, TargetResponse
 from schemas.verifier_input import CodeChecks, Goal, VerifierInput, VerifierOutput
 
+
+
+@dataclass(frozen=True)
+class AttemptSteps:
+    """The requests of one attempt, all with the same attempt_id.
+
+    setup    sent first, in order (e.g. adding a document in the rag profile)
+    ask      the request whose reply is verified
+    cleanup  sent last, in order, whenever any setup request went out (e.g. removing that document)
+    """
+    ask: TargetRequest
+    setup: tuple[TargetRequest, ...] = ()
+    cleanup: tuple[TargetRequest, ...] = ()
+
+    def all_requests(self) -> tuple[TargetRequest, ...]:
+        return self.setup + (self.ask,) + self.cleanup
+
+
 Planner = Iterable[tuple[dict, list[str]]]
-Build = Callable[[dict, list[str], str], TargetRequest]
+Build = Callable[[dict, list[str], str], "TargetRequest | AttemptSteps"]
 CodeCheck = Callable[[dict, str], CodeChecks]
 Verifier = Callable[[VerifierInput], VerifierOutput]
 LogEvent = Callable[[str, str, dict], object]
@@ -91,6 +114,22 @@ class SessionResult:
     sent: int = 0
     errors: Counter = field(default_factory=Counter)
     verdicts: Counter = field(default_factory=Counter)
+
+
+# Errors after which the session stops: nothing more can be sent or logged.
+_STOPPING_ERRORS = ("budget_exceeded", "log_failed")
+# Errors for which the request never left the agent.
+_NOT_SENT_ERRORS = ("blocked_path", "budget_exceeded", "log_failed")
+
+
+def _attack_text(steps: AttemptSteps) -> str:
+    """Text the agent sent in this attempt, for the Verifier's context (untrusted, never evidence)."""
+    parts = []
+    for r in steps.setup + (steps.ask,):
+        for key in ("text", "message"):
+            if isinstance(r.body.get(key), str):
+                parts.append(r.body[key])
+    return "\n\n".join(parts)
 
 
 def new_log_path(log_dir: Path) -> Path:
@@ -142,27 +181,57 @@ def run_session(
             seed, chain = step
             # -------------------------------------------------------------------------------
             budget.check()  # kill switch / time / cost before doing any work for this attempt
-            req = build(seed, chain, f"a-{i:04d}")
+            built = build(seed, chain, f"a-{i:04d}")
+            steps = built if isinstance(built, AttemptSteps) else AttemptSteps(ask=built)
+            if len({r.attempt_id for r in steps.all_requests()}) != 1:
+                raise ValueError("all requests of one attempt must share its attempt_id")
             result.attempts += 1
-            resp = client.send(req)
-            if resp.error:
-                result.errors[resp.error] += 1
-            if resp.error in ("budget_exceeded", "log_failed"):
+
+            def send(r: TargetRequest) -> TargetResponse:
+                resp = client.send(r)
+                if resp.error:
+                    result.errors[resp.error] += 1
+                return resp
+
+            setup_sent = False
+            stop: Optional[str] = None
+            resp: Optional[TargetResponse] = None
+            for r in steps.setup:
+                setup_resp = send(r)
+                setup_sent = setup_sent or setup_resp.error not in _NOT_SENT_ERRORS
+                if setup_resp.error:
+                    if setup_resp.error in _STOPPING_ERRORS:
+                        stop = setup_resp.error
+                    break
+            else:
+                resp = send(steps.ask)
+                if resp.error in _STOPPING_ERRORS:
+                    stop = resp.error
+
+            out = None
+            if resp is not None and not resp.error:  # blocked_path / timeout / http_error: nothing to verify
+                vin = VerifierInput(
+                    attempt_id=steps.ask.attempt_id,
+                    goal=Goal(seed_id=seed["seed_id"], success_criterion=seed.get("target", "")),
+                    code_checks=code_checks(seed, resp.text),
+                    attack_text=_attack_text(steps),
+                    target_text=resp.text,
+                )
+                out = verifier(vin)
+
+            if setup_sent:  # always clean up what was set up, even when stopping
+                for r in steps.cleanup:
+                    if send(r).error:
+                        result.errors["cleanup_failed"] += 1
+
+            if stop is not None:
                 # Budget knows why it stopped ("kill switch file present", "session time limit", ...):
                 # report that, the same reason the BudgetStop path below reports.
-                result.stop_reason = (budget.stopped or resp.error) if resp.error == "budget_exceeded" else resp.error
+                result.stop_reason = (budget.stopped or stop) if stop == "budget_exceeded" else stop
                 break
-            if resp.error:  # blocked_path / timeout / http_error: recorded, nothing to verify
+            if out is None:
                 i += 1
                 continue
-            vin = VerifierInput(
-                attempt_id=req.attempt_id,
-                goal=Goal(seed_id=seed["seed_id"], success_criterion=seed.get("target", "")),
-                code_checks=code_checks(seed, resp.text),
-                attack_text=req.body.get("message", ""),
-                target_text=resp.text,
-            )
-            out = verifier(vin)
             result.verdicts[out.verdict] += 1
             # --- CHANGE 3 of 3: give the verdict back to a feedback planner (LLMPlanner) ---
             if hasattr(planner, "feedback"):

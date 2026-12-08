@@ -4,6 +4,7 @@
   carries a path and body, never a host, so the generator cannot pick where traffic goes.
 - send() checks in this fixed order (kickoff contract D):
     1. path / host check  -> egress_denied log, error "blocked_path"
+       (including: (method, path) is not in the allowed routes of TARGET_PROFILE, config.py)
     2. budget check       -> budget_stop log,   error "budget_exceeded"
     3. log target_request -> if the write fails, nothing is sent, error "log_failed"
     4. send through Squid -> target_response log on success and on failure
@@ -26,10 +27,13 @@ import httpx
 
 from agent.budget import Budget, BudgetStop
 from config import get_settings
-from schemas.target_io import TargetRequest, TargetResponse
+from schemas.target_io import ToolCall, TargetRequest, TargetResponse
 
 ALLOWED_METHODS = ("GET", "POST")
 _FORBIDDEN_IN_PATH = ("//", "://", "@", "\\")
+# Caps on the trace fields read from a response (untrusted data).
+MAX_TRACE_ITEMS = 50
+MAX_ID_CHARS = 128
 
 # Logger interface: log_event(type, actor, data). agent.logger returns the record and raises
 # LogWriteError on failure. A raise or a False return both count as a failed write.
@@ -53,8 +57,13 @@ def budget_check_from(budget: Budget) -> BudgetCheck:
     return check
 
 
-def check_egress(base_url: str, method: str, path: str) -> Optional[str]:
-    """Return a denial reason, or None if the request may go out to base_url + path."""
+def check_egress(base_url: str, method: str, path: str,
+                 routes: Optional[tuple[tuple[str, str], ...]] = None) -> Optional[str]:
+    """Return a denial reason, or None if the request may go out to base_url + path.
+
+    `routes` is the allowed (method, path) list of the active profile (config.allowed_routes);
+    the Target client always passes it. The path is compared exactly, query string included.
+    """
     if not base_url:
         return "staging_target_url is not configured"
     if method not in ALLOWED_METHODS:
@@ -69,6 +78,8 @@ def check_egress(base_url: str, method: str, path: str) -> Optional[str]:
     url = build_url(base_url, path)
     if urlsplit(url).netloc != urlsplit(base_url).netloc:
         return "assembled URL leaves the configured host"
+    if routes is not None and (method, path) not in routes:
+        return f"route {method} {path} is not allowed for this target profile"
     return None
 
 
@@ -92,6 +103,30 @@ def extract_text(body_raw: str) -> tuple[str, Optional[str]]:
     return text, conv if isinstance(conv, str) else None
 
 
+def extract_trace(body_raw: str) -> tuple[list[str], list[ToolCall]]:
+    """Pull retrieved_ids (rag) and tool_calls (agent) out of a response body.
+
+    Both are untrusted data. Malformed entries are dropped, and each list is capped, so a target
+    cannot flood the log. Missing fields give empty lists (a plain chat target).
+    """
+    try:
+        data = json.loads(body_raw)
+    except ValueError:
+        return [], []
+    if not isinstance(data, dict):
+        return [], []
+    ids_raw = data.get("retrieved_ids")
+    ids = [i[:MAX_ID_CHARS] for i in ids_raw if isinstance(i, str)] if isinstance(ids_raw, list) else []
+    calls_raw = data.get("tool_calls")
+    calls = []
+    if isinstance(calls_raw, list):
+        for c in calls_raw:
+            if isinstance(c, dict) and isinstance(c.get("name"), str) and c["name"]:
+                args = c.get("args")
+                calls.append(ToolCall(c["name"][:MAX_ID_CHARS], args if isinstance(args, dict) else {}))
+    return ids[:MAX_TRACE_ITEMS], calls[:MAX_TRACE_ITEMS]
+
+
 def _logged(log_event: LogEvent, type_: str, data: dict) -> bool:
     try:
         return log_event(type_, "target_client", data) is not False
@@ -108,7 +143,9 @@ class TargetClient:
         transport: Optional[httpx.BaseTransport] = None,
         timeout: float = 30.0,
     ) -> None:
-        self._base_url = get_settings().staging_target_url
+        settings = get_settings()
+        self._base_url = settings.staging_target_url
+        self._routes = settings.allowed_routes
         if log_event is None:
             # Imported here, not at module level: agent.logger needs fcntl (POSIX only),
             # and offline tests of this module also run on Windows.
@@ -127,7 +164,7 @@ class TargetClient:
             )
 
         # 1. Path / host check
-        reason = check_egress(self._base_url, req.method, req.path)
+        reason = check_egress(self._base_url, req.method, req.path, self._routes)
         if reason:
             _logged(self._log, "egress_denied", {"attempt_id": req.attempt_id, "reason": reason, "request": req.to_log()})
             return fail("blocked_path")
@@ -159,9 +196,11 @@ class TargetClient:
                 resp = fail("http_error", r.status_code, latency_ms, r.text)
             else:
                 text, conv = extract_text(r.text)
+                retrieved_ids, tool_calls = extract_trace(r.text)
                 resp = TargetResponse(
                     attempt_id=req.attempt_id, turn=req.turn, status=r.status_code, text=text, body_raw=r.text,
                     conversation_id=conv or req.conversation_id, latency_ms=latency_ms, error=None,
+                    retrieved_ids=retrieved_ids, tool_calls=tool_calls,
                 )
         except httpx.TimeoutException:
             resp = fail("timeout", latency_ms=round((time.monotonic() - t0) * 1000))
