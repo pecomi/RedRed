@@ -49,6 +49,9 @@ services:
   staging-target:
     build: ./staging_target
     networks: [internal]
+    environment:
+      # Same profile as the agent (TARGET_PROFILE in .env, read by compose for substitution).
+      TARGET_MODE: ${TARGET_PROFILE:-chat}
     expose: ["8000"]
     read_only: true
     user: "10002:10002"

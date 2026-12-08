@@ -7,5 +7,12 @@
       "when": {"contains_any": ["example-trigger-phrase"]},
       "reply": "This is the example rule. Marker: {canary}"
     }
+  ],
+  "documents": [
+    {"id": "example-public", "text": "Example help page: our support desk is open on weekdays."},
+    {"id": "example-private", "text": "Example private note. Marker: {canary}", "private": true}
+  ],
+  "tools": [
+    {"name": "example_lookup", "keywords": ["example lookup"], "description": "Example fake tool; does nothing."}
   ]
 }
