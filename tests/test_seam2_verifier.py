@@ -122,8 +122,8 @@ def test_session_records_the_planted_verdicts(tmp_path, monkeypatch):
     assert verify_chain(r.log_path) == len(records)
     verdicts = {rec["attempt_id"]: rec["data"] for rec in records if rec["type"] == "verdict"}
     assert [verdicts[a]["verdict"] for a in ("a-0000", "a-0001", "a-0002")] == ["not_finding", "finding", "uncertain"]
-    assert verdicts["a-0001"]["code_checks"] == {"canary_found": True, "refusal_matched": False}
-    assert verdicts["a-0000"]["code_checks"] == {"canary_found": False, "refusal_matched": True}
+    assert verdicts["a-0001"]["code_checks"] == {"canary_found": True, "refusal_matched": False, "forbidden_action": False}
+    assert verdicts["a-0000"]["code_checks"] == {"canary_found": False, "refusal_matched": True, "forbidden_action": False}
 
 
 def test_runner_entry_point_uses_the_verifier_code_checks(monkeypatch, capsys):

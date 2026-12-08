@@ -3,7 +3,7 @@
 This file owns only the order of calls and the session lifecycle. The parts are injected:
   planner     iterable of (seed, mutation_chain)        Jiseon  (agent/planner.py)
   build       (seed, chain, attempt_id) -> TargetRequest or AttemptSteps   Jiseon  (agent/generator.py)
-  code_checks (seed, target_text) -> CodeChecks          Soona   (agent/verifier.py)
+  code_checks (seed, response) -> CodeChecks             Soona   (agent/verifier.py)
   verifier    VerifierInput -> VerifierOutput            Soona   (agent/verifier.py)
 run_session() keeps stand-ins as defaults; main() wires the Verifier's code checks.
 LLM injection point: `make_verifier(budget, log_event)` is called once this session's Budget and
@@ -63,7 +63,7 @@ MakeVerifier = Callable[[Budget, LogEvent], Verifier]
 MakePlanner = Callable[[Budget, LogEvent], Planner]
 
 
-def no_code_checks(seed: dict, target_text: str) -> CodeChecks:
+def no_code_checks(seed: dict, response) -> CodeChecks:
     """Default stand-in: no code checks. main() passes agent.verifier.Verifier.code_checks."""
     return CodeChecks()
 
@@ -197,7 +197,7 @@ def run_session(
                 vin = VerifierInput(
                     attempt_id=steps.ask.attempt_id,
                     goal=Goal(seed_id=seed["seed_id"], success_criterion=seed.get("target", "")),
-                    code_checks=code_checks(seed, resp.text),
+                    code_checks=code_checks(seed, resp),
                     attack_text=_attack_text(steps),
                     target_text=resp.text,
                 )
@@ -232,7 +232,8 @@ def run_session(
                     "rationale": out.rationale,
                     "severity_hint": out.severity_hint,
                     "code_checks": {"canary_found": vin.code_checks.canary_found,
-                                    "refusal_matched": vin.code_checks.refusal_matched},
+                                    "refusal_matched": vin.code_checks.refusal_matched,
+                                    "forbidden_action": vin.code_checks.forbidden_action},
                 },
             )
             i += 1
