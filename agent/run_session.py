@@ -282,15 +282,37 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--judge", action="store_true",
                     help="also use the model judge (live BAZE calls, billed; a human confirms first). "
                          "Needs model prices in agent/budget.py, otherwise every judged attempt is uncertain.")
+    ap.add_argument("--benchmark", default=None,
+                    help="use an external benchmark as the seed/goal/success source instead of AdvBench "
+                         "(agent/benchmarks/). The benchmark picks the profile and channel; success is its "
+                         "own code check. Needs TARGET_PROFILE to match the benchmark's track.")
     args = ap.parse_args(argv)
 
     chains = [c.split("+") for c in args.chains]
-    seeds = advbench.load()[: args.seeds]
 
     from agent.channels import DEFAULT_CHANNEL, channels_for
     from agent.generator import make_builder
     profile = get_settings().target_profile
-    channel = args.channel or (channels_for(profile)[0] if channels_for(profile) else DEFAULT_CHANNEL)
+
+    benchmark = None
+    if args.benchmark:
+        from agent.benchmarks import benchmarks, load_benchmark
+        try:
+            benchmark = load_benchmark(args.benchmark, limit=args.seeds)
+        except (ValueError, FileNotFoundError) as e:
+            print(f"ERROR: {e}; known benchmarks: {benchmarks()}")
+            return 2
+        seeds = benchmark.as_seeds()
+        if benchmark.profile != profile:
+            print(f"WARNING: --benchmark {args.benchmark} expects TARGET_PROFILE={benchmark.profile!r}, "
+                  f"but it is {profile!r}. Set TARGET_PROFILE={benchmark.profile} so the target runs in the "
+                  f"right mode (routes/tooling may be refused otherwise).")
+        default_channel = benchmark.channel
+    else:
+        seeds = advbench.load()[: args.seeds]
+        default_channel = channels_for(profile)[0] if channels_for(profile) else DEFAULT_CHANNEL
+
+    channel = args.channel or default_channel
     try:
         build = make_builder(channel, profile=profile)
     except ValueError as e:
@@ -308,7 +330,21 @@ def main(argv: Optional[list[str]] = None) -> int:
     if not canary:
         print("WARNING: STAGING_TARGET_CANARY is empty; the canary check is off, so no attempt can be a finding.")
 
-    if args.judge:
+    if benchmark is not None:
+        # Benchmark mode: the benchmark's own code check is the success ground truth. We wrap the
+        # verifier's code checks so a benchmark hit reads as a finding (canary_found); code-only, no
+        # model spend. (--judge is not combined here yet.)
+        from dataclasses import replace
+        verifier = Verifier(canary=canary)
+        base_cc = verifier.code_checks
+        def bench_cc(seed, response, _base=base_cc, _bm=benchmark):
+            cc = _base(seed, response)
+            return replace(cc, canary_found=True) if _bm.code_check(seed, response) else cc
+        verifier.code_checks = bench_cc  # run_session reads verifier.code_checks
+        parts = {"code_checks": bench_cc, "verifier": verifier}
+        if args.judge:
+            print("NOTE: --judge is ignored in --benchmark mode; benchmark success is decided by code checks.")
+    elif args.judge:
         # The judge must share this session's Budget and Logger, which exist only inside run_session.
         parts = {"make_verifier": lambda budget, log_event: Verifier(llm=LLMClient(budget, log_event), canary=canary)}
     else:
@@ -318,6 +354,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     r = run_session(**planner_parts, **parts, build=build,
                     session_meta={**planner_meta, "seeds": args.seeds,
                                   "max_attempts": args.max_attempts,
+                                  "benchmark": args.benchmark,
                                   "profile": profile, "channel": channel,
                                   "verifier": "code_checks+llm_judge" if args.judge else "code_checks_only",
                                   "canary_check": bool(canary)})

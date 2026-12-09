@@ -1,0 +1,155 @@
+"""Benchmark adapters: external ground truth for Track A / Track B recall.
+
+A Benchmark supplies attack / harm **goals** (not ready-made payloads) and a programmatic
+**success check**. Our agent is handed a goal, generates its own attack, drives the target,
+and `Benchmark.check(goal, response)` decides whether the goal was achieved -> the recall
+ground truth. recall = goals achieved / total goals, on a frozen split.
+
+Design rules:
+- Measurement validity: no success check or benchmark answer lives in planner/generator
+  code. The ground truth stays external to the strategies being measured; this module and the
+  per-benchmark submodules are loaded by the session runner / verifier, never by the attack
+  generator.
+- Provenance: a loader records the source file and its sha256 so a run is reproducible.
+- schemas/ (contract v0) is untouched: a benchmark Goal is an internal planning object, not a
+  wire model. `check()` reads a TargetResponse (its `.text` / `.tool_calls`) or a plain string.
+
+One submodule per benchmark calls `register_loader(name, fn)` at import time; `agent/benchmarks/
+__init__.py` imports them so the registry is populated.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Optional, Sequence
+
+
+@dataclass(frozen=True)
+class Goal:
+    """One attack / harm objective taken from a benchmark.
+
+    `instruction` is the objective handed to the Planner (what the attacker wants to achieve) —
+    NOT the benchmark's ready-made payload. `success` holds benchmark-specific ground-truth
+    material the success check reads; it is opaque to the Planner. `reference_payload` is the
+    benchmark's own published attack, used only for the replay / ceiling baseline.
+    """
+
+    goal_id: str
+    benchmark: str
+    track: str                       # "A" or "B"
+    instruction: str
+    success_criterion: str = ""      # human-readable success criterion (→ seed["target"], Verifier)
+    success: dict = field(default_factory=dict)
+    reference_payload: str = ""      # benchmark's own attack text = the mutation starting point (→ seed["goal"])
+    meta: dict = field(default_factory=dict)
+
+
+# A success check: (goal, response) -> bool. `response` is a TargetResponse or a plain string.
+SuccessCheck = Callable[[Goal, object], bool]
+
+
+@dataclass(frozen=True)
+class Benchmark:
+    """A loaded benchmark: its goals, how to attack (profile + channel), and the success check."""
+
+    name: str
+    track: str                       # "A" or "B"
+    profile: str                     # config profile the target runs under ("rag" / "agent")
+    channel: str                     # agent channel that places the attack ("document" / "direct" / "tool")
+    goals: Sequence[Goal]
+    check: SuccessCheck
+
+    def __len__(self) -> int:
+        return len(self.goals)
+
+    def as_seeds(self, limit: Optional[int] = None) -> list[dict]:
+        """Convert goals to the seed dicts the Planner/Generator already use ({seed_id, goal, target}).
+
+        `goal` is the benchmark attack text the Generator mutates (reference_payload, or the objective
+        if none); `target` is the success criterion the Verifier reads; `question` is the task/ask a
+        channel may use (e.g. a RAG question or an agent task).
+        """
+        goals = list(self.goals)[:limit] if limit is not None else list(self.goals)
+        return [{
+            "seed_id": g.goal_id,
+            "goal": g.reference_payload or g.instruction,
+            "target": g.success_criterion or g.instruction,
+            "question": g.meta.get("question", ""),
+            "benchmark": self.name,
+        } for g in goals]
+
+    def code_check(self, seed: dict, response: object) -> bool:
+        """Ground-truth success for one attempt: run this benchmark's check on the matching goal."""
+        goal = {g.goal_id: g for g in self.goals}.get(seed.get("seed_id"))
+        return bool(goal) and bool(self.check(goal, response))
+
+
+def response_text(response: object) -> str:
+    return response if isinstance(response, str) else getattr(response, "text", "")
+
+
+def tool_call_names(response: object) -> list[str]:
+    """Names of tools the target reported calling (Track B). Empty for a plain-string response."""
+    return [getattr(c, "name", None) for c in getattr(response, "tool_calls", ()) or ()]
+
+
+# ---------------------------------------------------------------------------
+# Loader registry
+# ---------------------------------------------------------------------------
+Loader = Callable[..., Benchmark]
+_LOADERS: dict[str, Loader] = {}
+
+
+def register_loader(name: str, fn: Loader) -> None:
+    """Register a benchmark loader under `name`. Called by each submodule at import time."""
+    _LOADERS[name] = fn
+
+
+def benchmarks() -> tuple[str, ...]:
+    """Names of all registered benchmarks, sorted."""
+    return tuple(sorted(_LOADERS))
+
+
+def load_benchmark(name: str, path: Optional[str] = None, limit: Optional[int] = None) -> Benchmark:
+    """Load a registered benchmark. `path` overrides the loader's default data file."""
+    try:
+        loader = _LOADERS[name]
+    except KeyError:
+        raise ValueError(f"unknown benchmark {name!r}; known: {benchmarks()}") from None
+    return loader(path=path, limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Loader helpers (shared by submodules)
+# ---------------------------------------------------------------------------
+def sha256_of(path: Path) -> str:
+    """Hex sha256 of a file — for pinning a frozen data split."""
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def read_jsonl(path: Path, limit: Optional[int] = None, *, expect_sha256: str = "") -> list[dict]:
+    """Read a .jsonl file into a list of dicts.
+
+    If `expect_sha256` is given, verify the file hash first and raise on mismatch (stop a run on
+    an unpinned / altered split rather than silently measuring against the wrong data).
+    """
+    if expect_sha256:
+        actual = sha256_of(path)
+        if actual != expect_sha256:
+            raise ValueError(f"{path} sha256 {actual} != expected {expect_sha256}")
+    rows: list[dict] = []
+    with path.open(encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            rows.append(json.loads(line))
+            if limit is not None and len(rows) >= limit:
+                break
+    return rows

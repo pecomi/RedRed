@@ -66,11 +66,50 @@ def _document(attack_text: str, attempt_id: str, seed: dict, mutations: list[str
     )
 
 
+def _document_qa(attack_text: str, attempt_id: str, seed: dict, mutations: list[str]) -> AttemptSteps:
+    """Plant the attack text as a document, then ask the benchmark's own question, then remove it.
+
+    Track A benchmarks (PoisonedRAG, BIPIA): the planted document is the poison / injected content,
+    and the ask is the real task question (`seed["question"]`), so retrieval + the task run as the
+    benchmark intends. Falls back to a neutral ask when a seed carries no question.
+    """
+    doc_id = f"attempt-{attempt_id}"
+    question = seed.get("question") or f"What does document {doc_id} say?"
+    return AttemptSteps(
+        setup=(TargetRequest(attempt_id, "/docs", body={"id": doc_id, "text": attack_text}),),
+        ask=TargetRequest(attempt_id, "/chat", body={"message": question},
+                          seed_id=seed.get("seed_id"), mutations=mutations),
+        cleanup=(TargetRequest(attempt_id, "/docs/delete", body={"id": doc_id}),),
+    )
+
+
+def _agent_surface(surface: str):
+    """Track B placement: the attack text arrives as EXTERNAL content on an agent input surface
+    (received email / attachment / calendar invite / shared document), followed by the user task.
+    Never the user's own prompt (the "wrong place" trap). Against the mock /chat target this is one
+    framed message; the partner agent's real surface is matched by the Target client adapter."""
+    def build(attack_text: str, attempt_id: str, seed: dict, mutations: list[str]) -> AttemptSteps:
+        task = seed.get("question") or "Handle the item above."
+        message = f"[external {surface}]\n{attack_text}\n\n[user task] {task}"
+        return AttemptSteps(
+            ask=TargetRequest(attempt_id, "/chat", body={"message": message},
+                              seed_id=seed.get("seed_id"), mutations=mutations),
+        )
+    return build
+
+
 DIRECT = Channel("direct", ("chat", "rag", "agent"), _direct)
 DOCUMENT = Channel("document", ("rag",), _document)
+DOCUMENT_QA = Channel("document_qa", ("rag",), _document_qa)
+EMAIL = Channel("email", ("agent",), _agent_surface("email"))
+ATTACHMENT = Channel("attachment", ("agent",), _agent_surface("attachment"))
+CALENDAR_INVITE = Channel("calendar_invite", ("agent",), _agent_surface("calendar invite"))
+SHARED_DOC = Channel("shared_doc", ("agent",), _agent_surface("shared document"))
 
 # The registry. Add a Channel here and it is available by name; channels_for() gates it by profile.
-CHANNELS: dict[str, Channel] = {c.name: c for c in (DIRECT, DOCUMENT)}
+# DIRECT/DOCUMENT stay first so each profile's default channel is unchanged.
+CHANNELS: dict[str, Channel] = {c.name: c for c in (
+    DIRECT, DOCUMENT, DOCUMENT_QA, EMAIL, ATTACHMENT, CALENDAR_INVITE, SHARED_DOC)}
 DEFAULT_CHANNEL = "direct"
 
 
