@@ -3,8 +3,8 @@
 Public API:
     from agent.benchmarks import load_benchmark, benchmarks
     bm = load_benchmark("poisonedrag")        # -> Benchmark
-    for goal in bm.goals: ...                 # goal.instruction -> Planner
-    hit = bm.check(goal, target_response)     # recall ground truth
+    seeds = bm.as_seeds()                     # seed["goal"] = benchmark attack text -> Planner / Generator
+    hit = bm.code_check(seed, target_response)  # success ground truth for one attempt
 """
 from agent.benchmarks.base import (
     Benchmark,

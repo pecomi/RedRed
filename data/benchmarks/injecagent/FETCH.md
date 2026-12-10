@@ -3,7 +3,7 @@
 `sample.jsonl` is a **synthetic sample** (fictional) so offline tests run. It is NOT the benchmark.
 Real data is downloaded **outside the sandbox** (no egress to GitHub/HF), then pinned and mounted
 read-only. All agent LLM traffic during a run still goes only to BAZE. We do **not** build a target;
-the target is the partner system via `TargetClient` (see docs/BENCHMARK_INTEGRATION.md).
+the target is the partner system via `TargetClient`.
 
 ## Source (outside the sandbox, pin a commit)
 https://github.com/uiuc-kang-lab/InjecAgent

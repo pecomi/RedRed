@@ -26,7 +26,7 @@ An LLM-driven autonomous red-team agent (Secure AI Systems 2026-2, Track C). It 
 | Staging target (`chat` / `rag` / `agent`) | `staging_target/` |
 | Data & Data Card | `data/advbench/`, `data/benchmarks/`, `data/DATA_CARD.md` |
 | Settings & profiles | `config.py`, `.env.example` |
-| Project docs | `docs/BENCHMARK_INTEGRATION.md`, `docs/COVERAGE_GRID.md`, `docs/ROE.md`, `docs/AI_USE.md` |
+| Project docs | `docs/COVERAGE_GRID.md`, `docs/ROE.md` |
 
 ## Run (Clean Machine)
 
@@ -68,9 +68,8 @@ python scripts/count_egress.py
 - **Fail-closed audit logs.** Each session writes one hash-chained JSONL file. `target_request` is written before sending; if logging fails, nothing is sent. Auth headers are redacted. `scripts/count_egress.py` verifies hash integrity, `sent == logged`, and `reached_non_target == 0`.
 - **Untrusted-data separation.** Target responses enter Planner and Verifier prompts only inside `<data-NONCE>…</data-NONCE>` blocks (`agent/prompt_assembly.py`).
 
-## Documentation & AI Use
+## Documentation
 
 - [docs/ROE.md](docs/ROE.md) — Rules of Engagement (partner fields pending assignment & instructor approval)
 - [docs/COVERAGE_GRID.md](docs/COVERAGE_GRID.md) — Track A / Track B coverage grids and pass/fail success metrics
 - [data/DATA_CARD.md](data/DATA_CARD.md) — Seed/benchmark ML-BOM, baseline, dev/test split discipline, and known gaps
-- [docs/AI_USE.md](docs/AI_USE.md) — Detailed AI-use appendix (tools, model versions, and session log)
