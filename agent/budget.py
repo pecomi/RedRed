@@ -16,7 +16,8 @@ MAX_SESSION_COST_USD = 5.0
 # --- Automatic stop on abnormal target behaviour (ROE §5.3) ---
 # This many target errors in a row end the session: HTTP status >= 500, status 0 (connection or
 # proxy error) or a timeout. 4xx is not counted (it can be the target's guardrail answering), and
-# any successful response resets the count. A blocked_path (route / egress check) stops at once.
+# any successful response resets the count. A blocked_path (route / egress check) or a
+# proxy_denied (Squid refused the target host) stops at once.
 MAX_CONSECUTIVE_TARGET_ERRORS = 3
 
 # --- Model prices, USD per million tokens.

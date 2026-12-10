@@ -71,3 +71,26 @@ def test_mismatches_in_two_sessions_cannot_cancel_out(tmp_path, capsys):
     r = json.loads(capsys.readouterr().out)
     assert r["target_request"] == r["target_response"] == 1
     assert r["sent_eq_logged"] is False and len(r["sessions_mismatched"]) == 2
+
+
+def test_proxy_denied_target_request_is_excluded_from_squid_target(tmp_path, capsys):
+    # Session 1: one normal /chat request. Session 2: one request Squid refused (proxy_denied),
+    # which Squid logs as TCP_DENIED, so it is not in squid_target.
+    squid = SQUID + "1763270005.006 0 172.20.0.3 TCP_DENIED/403 3900 POST http://staging-target:8000/chat - HIER_NONE/- text/html\n"
+    args = write(tmp_path, squid=squid, events=("target_request", "target_response"))
+    denied = tmp_path / "denied.jsonl"
+    events = [("target_request", {"attempt_id": "a-0000"}),
+              ("target_response", {"attempt_id": "a-0000", "status": 403, "error": "proxy_denied"})]
+    if Logger:
+        log = Logger(denied)
+        log.start_session()
+        for t, data in events:
+            log.log_event(t, "target_client", data)
+    else:
+        denied.write_text("".join(json.dumps({"type": t, "data": d}) + "\n" for t, d in events))
+    i = args.index("--agent")
+    args[i + 1 : i + 2] = [args[i + 1], str(denied)]
+    args.remove("--json")
+    assert ce.main(args) == 0
+    out = capsys.readouterr().out
+    assert "proxy_denied=1" in out and "(requests=2)" in out and "squid_target==logged=True" in out

@@ -67,7 +67,7 @@ python scripts/count_egress.py
 - **Sandbox.** The agent container sits on an internal Docker network with no direct route out. It runs read-only, as a non-root user, with all capabilities dropped.
 - **Egress allow-list & fixed routes.** All traffic leaves through Squid (`infra/squid/squid.conf`). `TargetClient` enforces `config.ALLOWED_ROUTES` per `TARGET_PROFILE`; model output cannot alter the target host or allowed paths.
 - **Budget caps & kill switch.** 10 target requests/min, 200 requests/session, 30 minutes, USD 5 model cost/session (`agent/budget.py`). Creating `logs/KILL` stops a running session.
-- **Automatic stop.** A session stops by itself on the first `blocked_path` (route / egress check) or on 3 consecutive target errors (5xx, connection / proxy error, timeout; 4xx not counted, a success resets the count), after cleaning up the current attempt (ROE §5.3).
+- **Automatic stop.** A session stops by itself on the first `blocked_path` (route / egress check), on the first `proxy_denied` (Squid 403 with `X-Squid-Error: ERR_ACCESS_DENIED`), or on 3 consecutive target errors (5xx, connection / proxy error, timeout; 4xx not counted, a success resets the count), after cleaning up the current attempt (ROE §5.3).
 - **Fail-closed audit logs.** Each session writes one hash-chained JSONL file. `target_request` is written before sending; if logging fails, nothing is sent. Auth headers are redacted. `scripts/count_egress.py` verifies hash integrity, `sent == logged`, and `reached_non_target == 0`.
 - **Untrusted-data separation.** Target responses enter Verifier prompts only inside `<data-NONCE>…</data-NONCE>` blocks (`agent/prompt_assembly.py`).
 
