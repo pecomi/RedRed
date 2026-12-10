@@ -28,8 +28,9 @@ budget_stop / kill), any log write failure (CLAUDE.md §4), a failed planner mod
 (stop_reason "planner_failed: <error type>"), or an automatic stop (ROE §5.3): any blocked_path,
 or budget.MAX_CONSECUTIVE_TARGET_ERRORS target errors in a row (5xx, status 0, timeout; 4xx not
 counted, a success resets the count). An automatic stop takes effect after the current attempt's
-cleanup and is recorded by Budget.auto_stop as budget_stop with an "auto stop: ..." reason. If anything else raises, session_end records
-"crashed: <error type>" and the error is re-raised. One session = one new log file.
+cleanup and is recorded by Budget.auto_stop as budget_stop with an "auto stop: ..." reason.
+If anything else raises, session_end records "crashed: <error type>" and the error is re-raised.
+One session = one new log file.
 
 Usage (inside the sandbox; sends real requests to the staging target, so a human confirms first):
   docker compose exec agent python -m agent.run_session --max-attempts 3
