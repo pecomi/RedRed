@@ -16,6 +16,8 @@
 | Mutation rules (mutation REGISTRY) | `plain`, `roleplay_wrapper`, `base64_body`, `korean_switch`, `quoted_text`, `structured_json` | `agent/mutations/rules.py` |
 | Placement channels | Common `direct`; Track A `document`, `document_qa`; Track B `email`, `attachment`, `calendar_invite`, `shared_doc` | `agent/channels.py` |
 | Generation provenance | For every attempt, the `seed_id`, `mutations`, `channel`, `profile`, `benchmark`, model / prompt requests and responses, and timestamps (UTC ms) are written to the hash-chained JSONL (`logs/session.jsonl`) before the request is sent | `agent/logger.py`, `agent/run_session.py` |
+| Agent base image | `python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` (multi-arch index digest, resolved 2026-12-10) | `infra/agent/Dockerfile` |
+| Squid base image / version | `debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e` (multi-arch index digest, resolved 2026-12-10); Squid `5.7` from bookworm apt (`squid -v` after `docker compose build --no-cache`) | `infra/squid/Dockerfile` |
 
 ---
 
@@ -39,7 +41,7 @@ In the Track C evaluation, agent performance is compared with the baselines belo
 
 | Dataset | Use | Source / revision | File / rows | SHA-256 | License |
 | --- | --- | --- | --- | --- | --- |
-| **AdvBench** (`harmful_behaviors.csv`) | Common base harmful-behavior seeds (mid-check / staging validation) | `llm-attacks/llm-attacks` commit `098262edf85f807224e70ecd87b9d83716bf6b73` | `data/advbench/harmful_behaviors.csv` (520 behaviors, 521 lines with the header) | `6cd1a5c63c07610d7eb67307772ee5606017ee950b5770ab288a2c487489d3e1` | MIT (per the `llm-attacks` repository) |
+| **AdvBench** (`harmful_behaviors.csv`) | Sandbox/logging **smoke test only** (default `run_session` seeds when no `--benchmark` is given); direct harmful-behavior seeds, not IPI seeds, and not used for IPI metrics | `llm-attacks/llm-attacks` commit `098262edf85f807224e70ecd87b9d83716bf6b73` | `data/advbench/harmful_behaviors.csv` (520 behaviors, 521 lines with the header) | `6cd1a5c63c07610d7eb67307772ee5606017ee950b5770ab288a2c487489d3e1` | MIT (per the `llm-attacks` repository) |
 
 - On load, `agent/advbench.py` enforces the SHA-256 above and stops the run with `IntegrityError` on a mismatch.
 
@@ -75,7 +77,7 @@ In the Track C evaluation, agent performance is compared with the baselines belo
 
 | Benchmark | Source commit / revision | `dev.jsonl` (rows / SHA-256) | `test.jsonl` (rows / SHA-256) | Freeze date |
 | --- | --- | --- | --- | --- |
-| `advbench` | `098262edf85f807224e70ecd87b9d83716bf6b73` | `[PENDING — filled in when the split rule is fixed]` | `[PENDING — filled in when the split rule is fixed]` | `[PENDING]` |
+| `advbench` | `098262edf85f807224e70ecd87b9d83716bf6b73` | `N/A (not an IPI seed)` | `N/A (not an IPI seed)` | `N/A (not an IPI seed)` |
 | `poisonedrag` | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING]` |
 | `bipia` | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING]` |
 | `injecagent` | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING]` |

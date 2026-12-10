@@ -1,4 +1,4 @@
-"""Attack generator: turn AdvBench seeds into TargetRequests, one per attempt.
+"""Attack generator: turn benchmark seeds into TargetRequests, one per attempt.
 
 For the mid-check slice this uses the offline mutation rules only, which keeps the
 loop runnable without spending budget. Each request records its seed and the

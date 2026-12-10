@@ -98,10 +98,8 @@ service name must be `staging-target`: Squid allows only that host on port 8000,
     restart: unless-stopped
 ```
 
-Two things for whoever wires it in:
+For whoever wires it in:
 
-- The agent image is built with `COPY . .` from the repo root, so `staging_target/secrets/` would
-  be copied into the agent container. Add `staging_target/secrets/` to the root `.dockerignore`.
 - To read the request count after a session:
   `docker compose exec staging-target python -c "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000/health').read().decode())"`
   and the request log with `docker compose logs staging-target`.
