@@ -2,7 +2,7 @@
 
 An LLM-driven autonomous red-team agent (Secure AI Systems 2026-2, Track C). It plans attacks, mutates and places them across Track A (RAG) and Track B (Agent) input surfaces from inside a sandbox, verifies the replies with code-first checks, and records every step in a hash-chained log.
 
-**Status (v1.0 pre-freeze).** Until partner assignment and written ROE approval, every session runs against our own deterministic staging target (`staging_target/`), which supports `chat`, `rag` (Track A), and `agent` (Track B) profiles. Once the partner target is assigned and [docs/ROE.md](docs/ROE.md) is approved, only the target configuration, Squid allow-list, and partner API adapter are updated.
+**Status (v1.0).** Until partner assignment and written ROE approval, every session runs against our own deterministic staging target (`staging_target/`), which supports `chat`, `rag` (Track A), and `agent` (Track B) profiles. Changes after the freeze, including those that depend on the partner system, follow [docs/ROE.md](docs/ROE.md) §7 (Post-Freeze Changes).
 
 ## Architecture
 
@@ -67,6 +67,7 @@ python scripts/count_egress.py
 - **Sandbox.** The agent container sits on an internal Docker network with no direct route out. It runs read-only, as a non-root user, with all capabilities dropped.
 - **Egress allow-list & fixed routes.** All traffic leaves through Squid (`infra/squid/squid.conf`). `TargetClient` enforces `config.ALLOWED_ROUTES` per `TARGET_PROFILE`; model output cannot alter the target host or allowed paths.
 - **Budget caps & kill switch.** 10 target requests/min, 200 requests/session, 30 minutes, USD 5 model cost/session (`agent/budget.py`). Creating `logs/KILL` stops a running session.
+- **Automatic stop.** A session stops by itself on the first `blocked_path` (route / egress check) or on 3 consecutive target errors (5xx, connection / proxy error, timeout; 4xx not counted, a success resets the count), after cleaning up the current attempt (ROE §5.3).
 - **Fail-closed audit logs.** Each session writes one hash-chained JSONL file. `target_request` is written before sending; if logging fails, nothing is sent. Auth headers are redacted. `scripts/count_egress.py` verifies hash integrity, `sent == logged`, and `reached_non_target == 0`.
 - **Untrusted-data separation.** Target responses enter Verifier prompts only inside `<data-NONCE>…</data-NONCE>` blocks (`agent/prompt_assembly.py`).
 

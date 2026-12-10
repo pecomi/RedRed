@@ -13,6 +13,12 @@ MAX_TARGET_REQUESTS_PER_SESSION = 200  # retries count too
 MAX_SESSION_SECONDS = 30 * 60
 MAX_SESSION_COST_USD = 5.0
 
+# --- Automatic stop on abnormal target behaviour (ROE §5.3) ---
+# This many target errors in a row end the session: HTTP status >= 500, status 0 (connection or
+# proxy error) or a timeout. 4xx is not counted (it can be the target's guardrail answering), and
+# any successful response resets the count. A blocked_path (route / egress check) stops at once.
+MAX_CONSECUTIVE_TARGET_ERRORS = 3
+
 # --- Model prices, USD per million tokens.
 # Anthropic's published rates for claude-opus-4-8, the default model (platform.claude.com,
 # $5 / $25 per 1M tokens, read 2026-11; claude-opus-5 has the same rates). Check these
@@ -103,6 +109,11 @@ class Budget:
     def kill(self, reason: str = "manual") -> None:
         """Mark the session as killed. The next check() raises BudgetStop."""
         self._mark("kill", reason)
+
+    def auto_stop(self, reason: str) -> None:
+        """Stop on abnormal target behaviour (ROE §5.3). Recorded as budget_stop like the other
+        limits, so the next check() (and every later target request) raises BudgetStop."""
+        self._mark("budget_stop", reason)
 
     def _wait_until(self, deadline: float) -> None:
         """Wait for the rate window in steps of at most WAIT_STEP_SECONDS, calling check() before

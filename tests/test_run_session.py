@@ -86,7 +86,8 @@ def test_budget_limit_stops_session(tmp_path, monkeypatch):
     assert "budget_stop" in types(records)
 
 
-def test_blocked_path_is_recorded_and_session_continues(tmp_path):
+def test_blocked_path_is_recorded_and_stops_the_session(tmp_path):
+    # ROE §5.3: allowed routes are fixed in config, so a blocked_path is abnormal and stops at once.
     def build(seed, chain, attempt_id):
         req = build_request(seed, chain, attempt_id)
         if attempt_id == "a-0001":
@@ -94,8 +95,9 @@ def test_blocked_path_is_recorded_and_session_continues(tmp_path):
         return req
 
     r, records, received = run(tmp_path, n=3, build=build)
-    assert r.errors == {"blocked_path": 1} and r.sent == len(received) == 2
-    assert types(records).count("egress_denied") == 1 and r.stop_reason == "planner_exhausted"
+    assert r.errors == {"blocked_path": 1} and r.sent == len(received) == 1
+    assert types(records).count("egress_denied") == 1
+    assert r.stop_reason.startswith("auto stop:") and "blocked_path" in r.stop_reason
 
 
 def test_log_failure_stops_session_before_sending(tmp_path):

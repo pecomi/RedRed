@@ -102,13 +102,15 @@ def test_failed_ask_still_cleans_up_and_is_not_verified(tmp_path):
     assert r.stop_reason == "planner_exhausted"
 
 
-def test_blocked_setup_skips_ask_and_cleanup(tmp_path, settings):
+def test_blocked_setup_skips_ask_and_cleanup_and_stops(tmp_path, settings):
     settings.setenv("TARGET_PROFILE", "chat")  # /docs is not a chat route
     config.get_settings.cache_clear()
     r, records, received = run(tmp_path, n=2)
     assert received == [] and r.sent == 0
-    assert r.errors == {"blocked_path": 2} and r.stop_reason == "planner_exhausted"
-    assert [rec["type"] for rec in records].count("egress_denied") == 2
+    # ROE §5.3: the first blocked_path stops the session, so the second attempt never starts
+    assert r.errors == {"blocked_path": 1} and r.attempts == 1
+    assert r.stop_reason.startswith("auto stop:") and "blocked_path" in r.stop_reason
+    assert [rec["type"] for rec in records].count("egress_denied") == 1
 
 
 def test_failed_cleanup_is_counted(tmp_path):

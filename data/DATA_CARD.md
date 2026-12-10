@@ -15,7 +15,7 @@
 | Verifier prompt | `prompts/verifier.md`; code checks first, then the LLM judge if needed | `agent/verifier.py` |
 | Mutation rules (mutation REGISTRY) | `plain`, `roleplay_wrapper`, `base64_body`, `korean_switch`, `quoted_text`, `structured_json` | `agent/mutations/rules.py` |
 | Placement channels | Common `direct`; Track A `document`, `document_qa`; Track B `email`, `attachment`, `calendar_invite`, `shared_doc` | `agent/channels.py` |
-| Generation provenance | For every attempt, the `seed_id`, `mutations`, `channel`, `profile`, `benchmark`, model / prompt requests and responses, and timestamps (UTC ms) are written to the hash-chained JSONL (`logs/session.jsonl`) before the request is sent | `agent/logger.py`, `agent/run_session.py` |
+| Generation provenance | For every attempt, the `seed_id`, `mutations`, `channel`, `profile`, `benchmark`, model / prompt requests and responses, and timestamps (UTC ms) are written to the session's hash-chained JSONL (`logs/session-<timestamp>-<id>.jsonl`, one file per session) before the request is sent | `agent/logger.py`, `agent/run_session.py` |
 | Agent base image | `python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` (multi-arch index digest, resolved 2026-12-10) | `infra/agent/Dockerfile` |
 | Squid base image / version | `debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e` (multi-arch index digest, resolved 2026-12-10); Squid `5.7` from bookworm apt (`squid -v` after `docker compose build --no-cache`) | `infra/squid/Dockerfile` |
 
