@@ -1,4 +1,4 @@
-"""Append-only, hash-chained JSONL session log (CLAUDE.md §3, schemas/log_record.py fields).
+"""Append-only, hash-chained JSONL session log.
 
 Public API used by other components: ``log_event(type, actor, data)``.
 
