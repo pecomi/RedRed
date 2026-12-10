@@ -56,7 +56,7 @@ from schemas.verifier_input import CodeChecks, Goal, VerifierInput, VerifierOutp
 
 Planner = Iterable[tuple[dict, list[str]]]
 Build = Callable[[dict, list[str], str], "TargetRequest | AttemptSteps"]
-CodeCheck = Callable[[dict, str], CodeChecks]
+CodeCheck = Callable[[dict, object], CodeChecks]  # (seed, TargetResponse or reply text)
 Verifier = Callable[[VerifierInput], VerifierOutput]
 LogEvent = Callable[[str, str, dict], object]
 MakeVerifier = Callable[[Budget, LogEvent], Verifier]

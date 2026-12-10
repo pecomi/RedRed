@@ -48,9 +48,8 @@ We are the red team; the target is a **partner team's RAG system**, reached thro
 `TargetClient` (base URL swapped to the partner endpoint after assignment + ROE). `staging_target`
 is only the mock used until then. PoisonedRAG is used as a **source of seeds, goals, and the success
 criterion** — the poisoned passages are the starting point our Generator/Mutation vary, the question
-is the attack, and "target answer T appears" is the Verifier's success check. See
-`docs/BENCHMARK_INTEGRATION.md` §2 and §5 (real-target interface: corpus-injection access + response
-exposing answer/cited passages, to be agreed with the partner).
+is the ask, and "target answer T appears" is the success check. The real-target interface
+(corpus-injection access, a response exposing the answer / cited passages) is agreed with the partner.
 
 ## License / terms
 Check the PoisonedRAG repo license before redistributing any converted data. Keep real splits out

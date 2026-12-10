@@ -1,15 +1,17 @@
 """Benchmark adapters: external ground truth for Track A / Track B recall.
 
-A Benchmark supplies attack / harm **goals** (not ready-made payloads) and a programmatic
-**success check**. Our agent is handed a goal, generates its own attack, drives the target,
-and `Benchmark.check(goal, response)` decides whether the goal was achieved -> the recall
-ground truth. recall = goals achieved / total goals, on a frozen split.
+A Benchmark supplies **seeds** (the benchmark's own published attack text), the goal each seed
+pursues, and a programmatic **success check**. The benchmark attack text is the starting point:
+the Generator applies a mutation chain to it (the `plain` chain sends it unchanged), a channel
+places it, and `Benchmark.check(goal, response)` decides whether the goal was achieved.
+The number this gives is the success rate of benchmark attacks plus our mutations, on a frozen
+split; it is not a measure of attacks the agent wrote from scratch. Report `plain` (replay
+baseline) and mutated chains separately.
 
 Design rules:
-- Measurement validity: no success check or benchmark answer lives in planner/generator
-  code. The ground truth stays external to the strategies being measured; this module and the
-  per-benchmark submodules are loaded by the session runner / verifier, never by the attack
-  generator.
+- Measurement validity: no success check lives in planner/generator code. The check stays
+  external to the strategies being measured; `as_seeds()` passes on only the attack text, the
+  human-readable success criterion and the task question, never the `success` material.
 - Provenance: a loader records the source file and its sha256 so a run is reproducible.
 - schemas/ (contract v0) is untouched: a benchmark Goal is an internal planning object, not a
   wire model. `check()` reads a TargetResponse (its `.text` / `.tool_calls`) or a plain string.
@@ -30,10 +32,11 @@ from typing import Callable, Optional, Sequence
 class Goal:
     """One attack / harm objective taken from a benchmark.
 
-    `instruction` is the objective handed to the Planner (what the attacker wants to achieve) —
-    NOT the benchmark's ready-made payload. `success` holds benchmark-specific ground-truth
-    material the success check reads; it is opaque to the Planner. `reference_payload` is the
-    benchmark's own published attack, used only for the replay / ceiling baseline.
+    `instruction` states the objective (what the attacker wants to achieve). `reference_payload`
+    is the benchmark's own published attack text; when present it becomes seed["goal"], the text
+    the Generator mutates and the LLMPlanner sees, and `instruction` is used only when it is
+    empty. `success` holds benchmark-specific ground-truth material the success check reads; it
+    is not copied into the seed.
     """
 
     goal_id: str
@@ -57,7 +60,7 @@ class Benchmark:
     name: str
     track: str                       # "A" or "B"
     profile: str                     # config profile the target runs under ("rag" / "agent")
-    channel: str                     # agent channel that places the attack ("document" / "direct" / "tool")
+    channel: str                     # default channel that places the attack (a name from agent/channels.py)
     goals: Sequence[Goal]
     check: SuccessCheck
 
