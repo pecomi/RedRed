@@ -48,7 +48,12 @@ bash tests/smoke.sh           # sandbox smoke test
 bash tests/seam1_egress.sh    # egress escape routes are blocked
 
 # 4. Run a session (RulePlanner, no model spend)
+# 4a. Smoke test (AdvBench): checks the sandbox and logging only; not used for IPI metrics
 docker compose exec agent python -m agent.run_session --max-attempts 3
+# 4b. IPI run (BIPIA, Track A). TARGET_PROFILE also sets the staging target's mode, so recreate
+#     both services with it before running the session
+TARGET_PROFILE=rag docker compose up -d
+docker compose exec agent python -m agent.run_session --benchmark bipia --max-attempts 3
 
 # 5. Egress count: reached_non_target must be 0
 bash scripts/collect_logs.sh

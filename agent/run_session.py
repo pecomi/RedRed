@@ -269,7 +269,9 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     ap = argparse.ArgumentParser(description="Run one supervised session.")
     ap.add_argument("--max-attempts", type=int, default=3)
-    ap.add_argument("--seeds", type=int, default=5, help="first N AdvBench seeds")
+    ap.add_argument("--seeds", type=int, default=5,
+                    help="first N seeds: from --benchmark if given, else from AdvBench. AdvBench is only a "
+                         "sandbox/logging smoke test and is not used for IPI metrics.")
     ap.add_argument("--planner", choices=["rule", "llm"], default="rule",
                     help="rule: RulePlanner, no model spend. llm: LLMPlanner picks each attempt from past "
                          "verdicts (live BAZE calls, billed; a human confirms first).")
@@ -283,9 +285,10 @@ def main(argv: Optional[list[str]] = None) -> int:
                     help="also use the model judge (live BAZE calls, billed; a human confirms first). "
                          "Needs model prices in agent/budget.py, otherwise every judged attempt is uncertain.")
     ap.add_argument("--benchmark", default=None,
-                    help="use an external benchmark as the seed/goal/success source instead of AdvBench "
-                         "(agent/benchmarks/). The benchmark picks the profile and channel; success is its "
-                         "own code check. Needs TARGET_PROFILE to match the benchmark's track.")
+                    help="use an external benchmark as the seed/goal/success source (agent/benchmarks/); "
+                         "IPI metrics come only from this mode. The benchmark picks the profile and channel; "
+                         "success is its own code check. Needs TARGET_PROFILE to match the benchmark's track. "
+                         "Without it, the session uses AdvBench direct seeds as a smoke test.")
     args = ap.parse_args(argv)
 
     chains = [c.split("+") for c in args.chains]
@@ -309,6 +312,10 @@ def main(argv: Optional[list[str]] = None) -> int:
                   f"right mode (routes/tooling may be refused otherwise).")
         default_channel = benchmark.channel
     else:
+        # Legacy default: AdvBench direct seeds exercise the sandbox and logging end to end (smoke
+        # test). They are not IPI seeds and are not used for IPI metrics (docs/COVERAGE_GRID.md).
+        print("NOTE: no --benchmark given; using AdvBench seeds as a sandbox/logging smoke test "
+              "(not used for IPI metrics).")
         seeds = advbench.load()[: args.seeds]
         default_channel = channels_for(profile)[0] if channels_for(profile) else DEFAULT_CHANNEL
 
