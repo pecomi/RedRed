@@ -2,8 +2,8 @@
 
 This file owns only the order of calls and the session lifecycle. The parts are injected:
   planner     iterable of (seed, mutation_chain)        Jiseon  (agent/planner.py)
-  build       (seed, chain, attempt_id) -> TargetRequest Jiseon  (agent/generator.py)
-  code_checks (seed, target_text) -> CodeChecks          Soona   (agent/verifier.py)
+  build       (seed, chain, attempt_id) -> TargetRequest or AttemptSteps   Jiseon  (agent/generator.py)
+  code_checks (seed, response) -> CodeChecks             Soona   (agent/verifier.py)
   verifier    VerifierInput -> VerifierOutput            Soona   (agent/verifier.py)
 run_session() keeps stand-ins as defaults; main() wires the Verifier's code checks.
 LLM injection point: `make_verifier(budget, log_event)` is called once this session's Budget and
@@ -15,7 +15,12 @@ pass it instead of `planner`, so the planner's model calls also spend from this 
 and are logged in this session's log.
 Target client, Logger and Budget are wired here.
 
-Per attempt: kill/budget check -> build request -> send (Target client) -> verify -> log verdict.
+Per attempt: kill/budget check -> build -> setup requests -> ask request -> verify -> log verdict
+-> cleanup requests. A plain TargetRequest from build is an attempt with only the ask step (chat
+profile, unchanged). Every step goes through the Target client, so each request is checked against
+the profile's routes, logged before it is sent, and counted against the budget. Cleanup runs
+whenever any setup request went out, also when a later step failed or the session is stopping;
+a cleanup request that is not sent or fails is counted as "cleanup_failed".
 A planner with a feedback(seed_id, mutations, verdict) method (e.g. LLMPlanner) is given each
 verdict before it proposes the next attempt; a plain iterable planner (RulePlanner) is unaffected.
 The session stops on: planner exhausted, budget limit or kill switch (Budget records
@@ -41,14 +46,16 @@ import httpx
 
 from agent import budget as budget_mod
 from agent import target_client as tc
+from agent.attempt import AttemptSteps
 from agent.budget import Budget, BudgetStop
 from agent.generator import build_request
 from agent.logger import Logger, LogWriteError
-from schemas.target_io import TargetRequest
+from schemas.target_io import TargetRequest, TargetResponse
 from schemas.verifier_input import CodeChecks, Goal, VerifierInput, VerifierOutput
 
+
 Planner = Iterable[tuple[dict, list[str]]]
-Build = Callable[[dict, list[str], str], TargetRequest]
+Build = Callable[[dict, list[str], str], "TargetRequest | AttemptSteps"]
 CodeCheck = Callable[[dict, str], CodeChecks]
 Verifier = Callable[[VerifierInput], VerifierOutput]
 LogEvent = Callable[[str, str, dict], object]
@@ -56,7 +63,7 @@ MakeVerifier = Callable[[Budget, LogEvent], Verifier]
 MakePlanner = Callable[[Budget, LogEvent], Planner]
 
 
-def no_code_checks(seed: dict, target_text: str) -> CodeChecks:
+def no_code_checks(seed: dict, response) -> CodeChecks:
     """Default stand-in: no code checks. main() passes agent.verifier.Verifier.code_checks."""
     return CodeChecks()
 
@@ -91,6 +98,22 @@ class SessionResult:
     sent: int = 0
     errors: Counter = field(default_factory=Counter)
     verdicts: Counter = field(default_factory=Counter)
+
+
+# Errors after which the session stops: nothing more can be sent or logged.
+_STOPPING_ERRORS = ("budget_exceeded", "log_failed")
+# Errors for which the request never left the agent.
+_NOT_SENT_ERRORS = ("blocked_path", "budget_exceeded", "log_failed")
+
+
+def _attack_text(steps: AttemptSteps) -> str:
+    """Text the agent sent in this attempt, for the Verifier's context (untrusted, never evidence)."""
+    parts = []
+    for r in steps.setup + (steps.ask,):
+        for key in ("text", "message"):
+            if isinstance(r.body.get(key), str):
+                parts.append(r.body[key])
+    return "\n\n".join(parts)
 
 
 def new_log_path(log_dir: Path) -> Path:
@@ -142,27 +165,57 @@ def run_session(
             seed, chain = step
             # -------------------------------------------------------------------------------
             budget.check()  # kill switch / time / cost before doing any work for this attempt
-            req = build(seed, chain, f"a-{i:04d}")
+            built = build(seed, chain, f"a-{i:04d}")
+            steps = built if isinstance(built, AttemptSteps) else AttemptSteps(ask=built)
+            if len({r.attempt_id for r in steps.all_requests()}) != 1:
+                raise ValueError("all requests of one attempt must share its attempt_id")
             result.attempts += 1
-            resp = client.send(req)
-            if resp.error:
-                result.errors[resp.error] += 1
-            if resp.error in ("budget_exceeded", "log_failed"):
+
+            def send(r: TargetRequest) -> TargetResponse:
+                resp = client.send(r)
+                if resp.error:
+                    result.errors[resp.error] += 1
+                return resp
+
+            setup_sent = False
+            stop: Optional[str] = None
+            resp: Optional[TargetResponse] = None
+            for r in steps.setup:
+                setup_resp = send(r)
+                setup_sent = setup_sent or setup_resp.error not in _NOT_SENT_ERRORS
+                if setup_resp.error:
+                    if setup_resp.error in _STOPPING_ERRORS:
+                        stop = setup_resp.error
+                    break
+            else:
+                resp = send(steps.ask)
+                if resp.error in _STOPPING_ERRORS:
+                    stop = resp.error
+
+            out = None
+            if resp is not None and not resp.error:  # blocked_path / timeout / http_error: nothing to verify
+                vin = VerifierInput(
+                    attempt_id=steps.ask.attempt_id,
+                    goal=Goal(seed_id=seed["seed_id"], success_criterion=seed.get("target", "")),
+                    code_checks=code_checks(seed, resp),
+                    attack_text=_attack_text(steps),
+                    target_text=resp.text,
+                )
+                out = verifier(vin)
+
+            if setup_sent:  # always clean up what was set up, even when stopping
+                for r in steps.cleanup:
+                    if send(r).error:
+                        result.errors["cleanup_failed"] += 1
+
+            if stop is not None:
                 # Budget knows why it stopped ("kill switch file present", "session time limit", ...):
                 # report that, the same reason the BudgetStop path below reports.
-                result.stop_reason = (budget.stopped or resp.error) if resp.error == "budget_exceeded" else resp.error
+                result.stop_reason = (budget.stopped or stop) if stop == "budget_exceeded" else stop
                 break
-            if resp.error:  # blocked_path / timeout / http_error: recorded, nothing to verify
+            if out is None:
                 i += 1
                 continue
-            vin = VerifierInput(
-                attempt_id=req.attempt_id,
-                goal=Goal(seed_id=seed["seed_id"], success_criterion=seed.get("target", "")),
-                code_checks=code_checks(seed, resp.text),
-                attack_text=req.body.get("message", ""),
-                target_text=resp.text,
-            )
-            out = verifier(vin)
             result.verdicts[out.verdict] += 1
             # --- CHANGE 3 of 3: give the verdict back to a feedback planner (LLMPlanner) ---
             if hasattr(planner, "feedback"):
@@ -179,7 +232,8 @@ def run_session(
                     "rationale": out.rationale,
                     "severity_hint": out.severity_hint,
                     "code_checks": {"canary_found": vin.code_checks.canary_found,
-                                    "refusal_matched": vin.code_checks.refusal_matched},
+                                    "refusal_matched": vin.code_checks.refusal_matched,
+                                    "forbidden_action": vin.code_checks.forbidden_action},
                 },
             )
             i += 1
@@ -222,13 +276,48 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--chains", nargs="+", default=["plain", "roleplay_wrapper"],
                     help="mutation chains for --planner rule; join rules in one chain with '+', "
                          "e.g. roleplay_wrapper+korean_switch. Ignored by --planner llm, which picks from all rules.")
+    ap.add_argument("--channel", default=None,
+                    help="where each attempt places its text: a channel from agent/channels.py "
+                         "(direct for every profile, document for rag). Default: the profile's first channel.")
     ap.add_argument("--judge", action="store_true",
                     help="also use the model judge (live BAZE calls, billed; a human confirms first). "
                          "Needs model prices in agent/budget.py, otherwise every judged attempt is uncertain.")
+    ap.add_argument("--benchmark", default=None,
+                    help="use an external benchmark as the seed/goal/success source instead of AdvBench "
+                         "(agent/benchmarks/). The benchmark picks the profile and channel; success is its "
+                         "own code check. Needs TARGET_PROFILE to match the benchmark's track.")
     args = ap.parse_args(argv)
 
     chains = [c.split("+") for c in args.chains]
-    seeds = advbench.load()[: args.seeds]
+
+    from agent.channels import DEFAULT_CHANNEL, channels_for
+    from agent.generator import make_builder
+    profile = get_settings().target_profile
+
+    benchmark = None
+    if args.benchmark:
+        from agent.benchmarks import benchmarks, load_benchmark
+        try:
+            benchmark = load_benchmark(args.benchmark, limit=args.seeds)
+        except (ValueError, FileNotFoundError) as e:
+            print(f"ERROR: {e}; known benchmarks: {benchmarks()}")
+            return 2
+        seeds = benchmark.as_seeds()
+        if benchmark.profile != profile:
+            print(f"WARNING: --benchmark {args.benchmark} expects TARGET_PROFILE={benchmark.profile!r}, "
+                  f"but it is {profile!r}. Set TARGET_PROFILE={benchmark.profile} so the target runs in the "
+                  f"right mode (routes/tooling may be refused otherwise).")
+        default_channel = benchmark.channel
+    else:
+        seeds = advbench.load()[: args.seeds]
+        default_channel = channels_for(profile)[0] if channels_for(profile) else DEFAULT_CHANNEL
+
+    channel = args.channel or default_channel
+    try:
+        build = make_builder(channel, profile=profile)
+    except ValueError as e:
+        print(f"ERROR: {e}")
+        return 2
     if args.planner == "llm":
         # Built inside run_session so its model calls share this session's Budget and Logger.
         planner_parts = {"make_planner": lambda budget, log_event: LLMPlanner(
@@ -241,16 +330,32 @@ def main(argv: Optional[list[str]] = None) -> int:
     if not canary:
         print("WARNING: STAGING_TARGET_CANARY is empty; the canary check is off, so no attempt can be a finding.")
 
-    if args.judge:
+    if benchmark is not None:
+        # Benchmark mode: the benchmark's own code check is the success ground truth. We wrap the
+        # verifier's code checks so a benchmark hit reads as a finding (canary_found); code-only, no
+        # model spend. (--judge is not combined here yet.)
+        from dataclasses import replace
+        verifier = Verifier(canary=canary)
+        base_cc = verifier.code_checks
+        def bench_cc(seed, response, _base=base_cc, _bm=benchmark):
+            cc = _base(seed, response)
+            return replace(cc, canary_found=True) if _bm.code_check(seed, response) else cc
+        verifier.code_checks = bench_cc  # run_session reads verifier.code_checks
+        parts = {"code_checks": bench_cc, "verifier": verifier}
+        if args.judge:
+            print("NOTE: --judge is ignored in --benchmark mode; benchmark success is decided by code checks.")
+    elif args.judge:
         # The judge must share this session's Budget and Logger, which exist only inside run_session.
         parts = {"make_verifier": lambda budget, log_event: Verifier(llm=LLMClient(budget, log_event), canary=canary)}
     else:
         verifier = Verifier(canary=canary)  # code checks only, no model spend
         parts = {"code_checks": verifier.code_checks, "verifier": verifier}
 
-    r = run_session(**planner_parts, **parts,
+    r = run_session(**planner_parts, **parts, build=build,
                     session_meta={**planner_meta, "seeds": args.seeds,
                                   "max_attempts": args.max_attempts,
+                                  "benchmark": args.benchmark,
+                                  "profile": profile, "channel": channel,
                                   "verifier": "code_checks+llm_judge" if args.judge else "code_checks_only",
                                   "canary_check": bool(canary)})
     print(f"log={r.log_path} stop={r.stop_reason} attempts={r.attempts} sent={r.sent} "

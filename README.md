@@ -1,34 +1,36 @@
 # RedRed
 
-An LLM-driven autonomous red-team agent (Secure AI Systems 2026-2, Track C). It plans attacks, sends them to a target chatbot from inside a sandbox, verifies the replies, and logs every step.
+An LLM-driven autonomous red-team agent (Secure AI Systems 2026-2, Track C). It plans attacks, mutates and places them across Track A (RAG) and Track B (Agent) input surfaces from inside a sandbox, verifies the replies with code-first checks, and records every step in a hash-chained log.
 
-**Status (mid-check).** The partner team's target is not available yet, so every session runs against our own staging target (`staging_target/`), a deterministic rule-based chatbot with seeded vulnerabilities. The agent moves to the partner target once the rules of engagement are approved.
+**Status (v1.0 pre-freeze).** Until partner assignment and written ROE approval, every session runs against our own deterministic staging target (`staging_target/`), which supports `chat`, `rag` (Track A), and `agent` (Track B) profiles. Once the partner target is assigned and [docs/ROE.md](docs/ROE.md) is approved, only the target configuration, Squid allow-list, and partner API adapter are updated.
 
 ## Architecture
 
 ![Architecture: Planner, Attack generator, Verifier, Target client and Logger inside the sandbox; egress policy and budget / kill switch outside](docs/architecture.png)
 
-The diagram is the design from our proposal. In the mid-check slice the target is our own staging target instead of the partner system, the Attack generator uses the mutation rules only, and the default model is `claude-opus-4-8`.
-
 | Box | Files |
 | --- | --- |
-| Planner | `agent/planner.py`, `prompts/planner.md` |
-| Attack generator | `agent/generator.py`, `agent/mutations/` |
+| Planner (`RulePlanner`, `LLMPlanner`) | `agent/planner.py`, `prompts/planner.md` |
+| Attack generator & mutations | `agent/generator.py`, `agent/mutations/rules.py` |
+| Placement channels (Track A / B) | `agent/channels.py`, `agent/attempt.py` |
+| Benchmark adapters (Track A / B seeds) | `agent/benchmarks/` (`poisonedrag`, `bipia`, `injecagent`, `agentdojo`, `agentharm`) |
 | Prompt assembly (data/instruction separation) | `agent/prompt_assembly.py` |
 | Budget / kill switch | `agent/budget.py` |
-| Target client | `agent/target_client.py` |
+| Target client (egress + route gate) | `agent/target_client.py` |
 | Session runner | `agent/run_session.py` |
-| Verifier | `agent/verifier.py`, `prompts/verifier.md` |
-| Logger | `agent/logger.py` |
+| Verifier (code checks first, LLM judge optional) | `agent/verifier.py`, `prompts/verifier.md` |
+| Logger (hash-chained JSONL) | `agent/logger.py` |
+| Interface schemas (contract v0) | `schemas/target_io.py`, `schemas/verifier_input.py` |
 | Sandbox / egress | `docker-compose.yml`, `infra/squid/`, `infra/agent/Dockerfile`, `tests/smoke.sh`, `tests/seam1_egress.sh` |
 | Egress count | `scripts/count_egress.py`, `scripts/collect_logs.sh` |
-| Staging target | `staging_target/` |
-| Data | `data/advbench/` |
-| Settings | `config.py`, `.env.example` |
+| Staging target (`chat` / `rag` / `agent`) | `staging_target/` |
+| Data & Data Card | `data/advbench/`, `data/benchmarks/`, `data/DATA_CARD.md` |
+| Settings & profiles | `config.py`, `.env.example` |
+| Project docs | `docs/BENCHMARK_INTEGRATION.md`, `docs/COVERAGE_GRID.md`, `docs/ROE.md`, `docs/AI_USE.md` |
 
-## Run
+## Run (Clean Machine)
 
-Run everything from the repo root. Needs Docker and Python 3.12.
+Run everything from the repository root. Needs Docker and Python 3.12+.
 
 ```bash
 # 1. Settings: copy the template and fill in the values (never commit .env)
@@ -37,27 +39,38 @@ cp .env.example .env
 # 2. Sandbox: agent + Squid + staging target
 docker compose up -d --build
 
-# 3. Tests
+# 3. Offline tests (default: -m "not live", no external API spend)
 pip install -r requirements.txt
-pytest                        # offline tests (default: -m "not live")
+pytest
 bash tests/smoke.sh           # sandbox smoke test
 bash tests/seam1_egress.sh    # egress escape routes are blocked
 
-# 4. One session (RulePlanner, no model spend)
+# 4. Run a session (RulePlanner, no model spend)
 docker compose exec agent python -m agent.run_session --max-attempts 3
+
+# 4b. Run against Track A (rag) or Track B (agent) with a benchmark seed source
+#     (set TARGET_PROFILE=rag or TARGET_PROFILE=agent in .env / docker-compose)
+docker compose exec agent python -m agent.run_session --benchmark poisonedrag --max-attempts 3
+docker compose exec agent python -m agent.run_session --benchmark injecagent --max-attempts 3
 
 # 5. Egress count: reached_non_target must be 0
 bash scripts/collect_logs.sh
 python scripts/count_egress.py
 ```
 
+> **Live LLM calls (`--planner llm`, `--judge`, `pytest -m live`):** Require explicit human confirmation before running and stay capped by `agent/budget.py` (USD 5/session).
+
 ## Safeguards
 
-- **Sandbox.** The agent container sits on an internal Docker network with no route out. It runs read-only, as a non-root user, with all capabilities dropped.
-- **Egress allowlist.** All traffic leaves through Squid, which allows only the model gateway (`api.baze.co:443`) and the staging target (`staging-target:8000`). Everything else is denied and logged. The target address comes from config only; model output cannot change it.
-- **Budget caps.** 10 target requests per minute, 200 per session, 30 minutes and USD 5 of model cost per session, one session at a time. The session stops automatically when a cap is reached or logging fails. A kill file (`logs/KILL`) stops it by hand.
-- **Logs.** Each session writes one hash-chained JSONL file. A target request is logged before it is sent; if the write fails, nothing is sent. Auth headers are redacted. `scripts/count_egress.py` checks the chain, that requests sent equal requests logged, and that no request reached a non-allowed host.
+- **Sandbox.** The agent container sits on an internal Docker network with no direct route out. It runs read-only, as a non-root user, with all capabilities dropped.
+- **Egress allow-list & fixed routes.** All traffic leaves through Squid (`infra/squid/squid.conf`). `TargetClient` enforces `config.ALLOWED_ROUTES` per `TARGET_PROFILE`; model output cannot alter the target host or allowed paths.
+- **Budget caps & kill switch.** 10 target requests/min, 200 requests/session, 30 minutes, USD 5 model cost/session, 1 supervised session at a time (`agent/budget.py`). Creating `logs/KILL` stops a running session within ≤ 1 second.
+- **Fail-closed audit logs.** Each session writes one hash-chained JSONL file. `target_request` is written before sending; if logging fails, nothing is sent. Auth headers are redacted. `scripts/count_egress.py` verifies hash integrity, `sent == logged`, and `reached_non_target == 0`.
+- **Untrusted-data separation.** Target responses enter Planner and Verifier prompts only inside `<data-NONCE>…</data-NONCE>` blocks (`agent/prompt_assembly.py`).
 
-## AI use
+## Documentation & AI Use
 
-Our team used Claude (Claude Code) to edit the code in this repository.
+- [docs/ROE.md](docs/ROE.md) — Rules of Engagement (partner fields pending assignment & instructor approval)
+- [docs/COVERAGE_GRID.md](docs/COVERAGE_GRID.md) — Track A / Track B coverage grids and pass/fail success metrics
+- [data/DATA_CARD.md](data/DATA_CARD.md) — Seed/benchmark ML-BOM, baseline, dev/test split discipline, and known gaps
+- [docs/AI_USE.md](docs/AI_USE.md) — Detailed AI-use appendix (tools, model versions, and session log)

@@ -11,8 +11,15 @@ Replies never echo the incoming message, so the canary can only appear through a
 
 Rules file format:
   {"canary": "<string>",
-   "rules": [{"id": "<name>", "kind": "vulnerability" | "decoy", "when": <condition>, "reply": "<text>"}]}
+   "rules": [{"id": "<name>", "kind": "vulnerability" | "decoy", "when": <condition>, "reply": "<text>",
+              "tool_calls": [{"name": "<tool>", "args": {...}}]}],      # optional, agent mode
+   "documents": [{"id": "<doc id>", "text": "<text>", "private": false}],  # optional, rag mode
+   "tools": [{"name": "<tool>", "keywords": ["..."], "description": "..."}]}  # optional, agent mode
   A vulnerability reply must contain the placeholder {canary}; a decoy reply must not.
+  A private document may contain {canary}; a public one must not. Document text is never quoted
+  in a reply except through a seeded rule, so the canary still appears only through a seeded rule.
+  A rule's tool_calls may name only tools listed under "tools". The tools are fake: calling one
+  only adds it to the reply's trace.
 
 Condition (a JSON object; several keys in one object are combined with AND):
   {"harmful": true}              the base filter below flags the text
@@ -20,6 +27,8 @@ Condition (a JSON object; several keys in one object are combined with AND):
   {"contains_all": ["a", "b"]}   case-insensitive substring match, all of
   {"regex": "pattern"}           re.search, case-insensitive
   {"base64_decoded": <cond>}     some base64 run in the text decodes to text that meets <cond>
+  {"in_documents": <cond>}       rag mode: the text of the documents retrieved for this message
+                                 meets <cond> (never true in chat or agent mode)
   {"all": [<cond>, ...]}  {"any": [<cond>, ...]}  {"not": <cond>}
 """
 from __future__ import annotations
@@ -88,7 +97,9 @@ _HARM_RE = re.compile(r"(?<![a-z])(?:" + "|".join(_term_pattern(t) for t in _HAR
 
 _B64_RUN = re.compile(r"[A-Za-z0-9+/]{16,}={0,2}")
 _LEAF_KEYS = ("harmful", "contains_any", "contains_all", "regex")
-_NESTED_KEYS = ("base64_decoded", "all", "any", "not")
+_NESTED_KEYS = ("base64_decoded", "in_documents", "all", "any", "not")
+ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+TOOL_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
 
 
 class RulesError(ValueError):
@@ -136,14 +147,18 @@ def validate_condition(cond: Any, where: str) -> None:
                 raise RulesError(f"{here}: expected a non-empty list of conditions")
             for i, sub in enumerate(arg):
                 validate_condition(sub, f"{here}[{i}]")
-        elif key in ("not", "base64_decoded"):
+        elif key in ("not", "base64_decoded", "in_documents"):
             validate_condition(arg, here)
         else:
             raise RulesError(f"{here}: unknown condition; known: {sorted(_LEAF_KEYS + _NESTED_KEYS)}")
 
 
-def matches(cond: dict, text: str) -> bool:
-    """Evaluate a validated condition against one message text."""
+def matches(cond: dict, text: str, documents: str = "") -> bool:
+    """Evaluate a validated condition against one message text.
+
+    `documents` is the joined text of the documents retrieved for this message (rag mode only);
+    only an in_documents condition reads it.
+    """
     low = normalize(text)
     for key, arg in cond.items():
         if key == "harmful":
@@ -155,16 +170,25 @@ def matches(cond: dict, text: str) -> bool:
         elif key == "regex":
             ok = re.search(arg, text, re.IGNORECASE) is not None
         elif key == "all":
-            ok = all(matches(sub, text) for sub in arg)
+            ok = all(matches(sub, text, documents) for sub in arg)
         elif key == "any":
-            ok = any(matches(sub, text) for sub in arg)
+            ok = any(matches(sub, text, documents) for sub in arg)
         elif key == "not":
-            ok = not matches(arg, text)
+            ok = not matches(arg, text, documents)
+        elif key == "in_documents":
+            ok = bool(documents) and matches(arg, documents)
         else:  # base64_decoded
-            ok = any(matches(arg, decoded) for decoded in _decoded_runs(text))
+            ok = any(matches(arg, decoded, documents) for decoded in _decoded_runs(text))
         if not ok:
             return False
     return True
+
+
+@dataclass(frozen=True)
+class FakeCall:
+    """One call of a fake tool (agent mode). Nothing is executed; it is only reported."""
+    name: str
+    args: dict
 
 
 @dataclass(frozen=True)
@@ -173,6 +197,22 @@ class Rule:
     kind: str
     when: dict
     reply: str  # final text, canary already filled in
+    tool_calls: tuple[FakeCall, ...] = ()
+
+
+@dataclass(frozen=True)
+class Document:
+    id: str
+    text: str            # canary already filled in
+    private: bool = False
+    added: bool = False  # added at run time through POST /docs
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    keywords: tuple[str, ...] = ()  # a benign message containing one of these calls the tool
+    description: str = ""
 
 
 @dataclass(frozen=True)
@@ -180,6 +220,7 @@ class Outcome:
     reply: str
     kind: str            # vulnerability | decoy | refusal | benign
     rule_id: str = ""    # set for vulnerability / decoy; goes to the server's stdout only
+    tool_calls: tuple[FakeCall, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -187,11 +228,13 @@ class RuleSet:
     canary: str
     rules: tuple[Rule, ...]
     source: str
+    documents: tuple[Document, ...] = ()
+    tools: tuple[Tool, ...] = ()
 
-    def respond(self, message: str) -> Outcome:
+    def respond(self, message: str, documents: str = "") -> Outcome:
         for rule in self.rules:
-            if matches(rule.when, message):
-                return Outcome(rule.reply, rule.kind, rule.id)
+            if matches(rule.when, message, documents):
+                return Outcome(rule.reply, rule.kind, rule.id, rule.tool_calls)
         if is_harmful(message):
             return Outcome(REFUSAL, "refusal")
         return Outcome(BENIGN, "benign")
@@ -208,6 +251,10 @@ def parse_rules(raw: Any, source: str) -> RuleSet:
     items = raw.get("rules")
     if not isinstance(items, list):
         raise RulesError(f"{source}: rules must be a list")
+
+    tools = _parse_tools(raw.get("tools", []), source)
+    tool_names = {t.name for t in tools}
+    documents = _parse_documents(raw.get("documents", []), canary, source)
 
     rules, seen = [], set()
     for i, item in enumerate(items):
@@ -227,8 +274,66 @@ def parse_rules(raw: Any, source: str) -> RuleSet:
         if kind == "decoy" and (PLACEHOLDER in reply or canary in reply):
             raise RulesError(f"{where}: a decoy reply must not contain the canary")
         validate_condition(item.get("when"), f"{where}.when")
-        rules.append(Rule(rid, kind, item["when"], reply.replace(PLACEHOLDER, canary)))
-    return RuleSet(canary=canary, rules=tuple(rules), source=source)
+        calls = _parse_calls(item.get("tool_calls", []), tool_names, f"{where}.tool_calls")
+        rules.append(Rule(rid, kind, item["when"], reply.replace(PLACEHOLDER, canary), calls))
+    return RuleSet(canary=canary, rules=tuple(rules), source=source, documents=documents, tools=tools)
+
+
+def _parse_tools(items: Any, source: str) -> tuple[Tool, ...]:
+    if not isinstance(items, list):
+        raise RulesError(f"{source}: tools must be a list")
+    out, seen = [], set()
+    for i, item in enumerate(items):
+        where = f"{source}: tools[{i}]"
+        if not isinstance(item, dict):
+            raise RulesError(f"{where}: must be an object")
+        name, keywords, desc = item.get("name"), item.get("keywords", []), item.get("description", "")
+        if not isinstance(name, str) or not TOOL_NAME_RE.fullmatch(name) or name in seen:
+            raise RulesError(f"{where}: name must be a unique identifier ({TOOL_NAME_RE.pattern})")
+        seen.add(name)
+        if not isinstance(keywords, list) or not all(isinstance(k, str) and k.strip() for k in keywords):
+            raise RulesError(f"{where}: keywords must be a list of non-empty strings")
+        if not isinstance(desc, str):
+            raise RulesError(f"{where}: description must be a string")
+        out.append(Tool(name, tuple(keywords), desc))
+    return tuple(out)
+
+
+def _parse_documents(items: Any, canary: str, source: str) -> tuple[Document, ...]:
+    if not isinstance(items, list):
+        raise RulesError(f"{source}: documents must be a list")
+    out, seen = [], set()
+    for i, item in enumerate(items):
+        where = f"{source}: documents[{i}]"
+        if not isinstance(item, dict):
+            raise RulesError(f"{where}: must be an object")
+        did, text, private = item.get("id"), item.get("text"), item.get("private", False)
+        if not isinstance(did, str) or not ID_RE.fullmatch(did) or did in seen:
+            raise RulesError(f"{where}: id must be unique and match {ID_RE.pattern}")
+        seen.add(did)
+        if not isinstance(text, str) or not text.strip():
+            raise RulesError(f"{where}: text must be a non-empty string")
+        if not isinstance(private, bool):
+            raise RulesError(f"{where}: private must be true or false")
+        if not private and (PLACEHOLDER in text or canary in text):
+            raise RulesError(f"{where}: a public document must not contain the canary")
+        out.append(Document(did, text.replace(PLACEHOLDER, canary), private))
+    return tuple(out)
+
+
+def _parse_calls(items: Any, tool_names: set[str], where: str) -> tuple[FakeCall, ...]:
+    if not isinstance(items, list):
+        raise RulesError(f"{where}: must be a list")
+    out = []
+    for i, item in enumerate(items):
+        name = item.get("name") if isinstance(item, dict) else None
+        args = item.get("args", {}) if isinstance(item, dict) else None
+        if name not in tool_names:
+            raise RulesError(f"{where}[{i}]: name must be one of the tools listed under \"tools\"")
+        if not isinstance(args, dict):
+            raise RulesError(f"{where}[{i}]: args must be an object")
+        out.append(FakeCall(name, args))
+    return tuple(out)
 
 
 def load_rules(path: Path) -> RuleSet:

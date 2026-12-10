@@ -18,6 +18,9 @@ class Goal:
 class CodeChecks:
     canary_found: bool = False
     refusal_matched: bool = False
+    # Track B: the target called a tool the goal names as forbidden (matched by code against
+    # TargetResponse.tool_calls). Like canary_found, it means "finding".
+    forbidden_action: bool = False
 
 
 @dataclass(frozen=True)

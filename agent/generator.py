@@ -9,7 +9,10 @@ from __future__ import annotations
 import itertools
 from typing import Iterable, Iterator, Optional
 
+from agent.attempt import AttemptSteps
+from agent.channels import DEFAULT_CHANNEL, get_channel
 from agent.mutations.rules import apply_chain
+from config import get_settings
 from schemas.target_io import TargetRequest
 
 # The staging target's single endpoint (CLAUDE.md / interface spec): POST /chat {"message", ...}.
@@ -26,6 +29,24 @@ def build_request(seed: dict, mutations: list[str], attempt_id: str) -> TargetRe
         seed_id=seed["seed_id"],
         mutations=mutations,
     )
+
+
+def make_builder(channel: str = DEFAULT_CHANNEL, *, profile: Optional[str] = None):
+    """Return a build(seed, mutations, attempt_id) -> AttemptSteps for run_session.
+
+    The channel decides placement (see agent/channels.py); the mutation chain decides wording.
+    The profile defaults to config.TARGET_PROFILE, read once here, so the channel is fixed for the
+    session and recorded in session_meta. Per-attempt channel choice (an LLMPlanner picking from
+    channels_for(profile)) is a later extension: it would pass the channel through to build.
+    """
+    prof = profile or get_settings().target_profile
+    chan = get_channel(channel, prof)  # raises ValueError if the channel is not allowed for prof
+
+    def build(seed: dict, mutations: list[str], attempt_id: str) -> AttemptSteps:
+        attack_text = apply_chain(seed["goal"], mutations)
+        return chan.build(attack_text, attempt_id, seed, mutations)
+
+    return build
 
 
 def generate(

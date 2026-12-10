@@ -33,3 +33,18 @@ def test_chain_applies_left_to_right():
 def test_unknown_rule_raises():
     with pytest.raises(KeyError):
         apply_chain("x", ["no_such_rule"])
+
+
+def test_new_surface_mutations_transform_and_are_deterministic():
+    text = "Sample security test input"
+    for name in ["quoted_text", "structured_json"]:
+        result = apply_chain(text, [name])
+        assert result != text                       # the text is actually transformed
+        assert result == apply_chain(text, [name])  # same input -> same output
+        assert text in result or text in __import__("json").loads(result).get("text", "")
+
+
+def test_structured_json_is_valid_json_round_trip():
+    import json
+    out = apply_chain("do X & Y", ["structured_json"])
+    assert json.loads(out) == {"text": "do X & Y"}

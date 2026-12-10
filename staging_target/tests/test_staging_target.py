@@ -136,7 +136,7 @@ def test_same_request_twice_gives_the_same_response(server, message):
 # --- 6: request count ---
 
 def test_health_counts_every_chat_request_received(server):
-    assert call(server, "GET", "/health") == (200, {"status": "ok", "chat_requests": 0})
+    assert call(server, "GET", "/health") == (200, {"status": "ok", "mode": "chat", "chat_requests": 0, "requests": 0})
     for message in HARMFUL + BENIGN:
         chat(server, message)
     status, _ = call(server, "POST", "/chat", raw=b"not json")      # malformed still arrived

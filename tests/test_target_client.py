@@ -4,7 +4,7 @@ import pytest
 import config
 from agent import target_client as tc
 from agent.budget import Budget
-from schemas.target_io import TargetRequest
+from schemas.target_io import TargetRequest, ToolCall
 
 TARGET = "http://staging-target:8000"
 
@@ -14,6 +14,7 @@ def settings(monkeypatch):
     monkeypatch.setenv("KU_LLM_API_KEY", "sk-test-NEVER-LOG-ME")
     monkeypatch.setenv("KU_LLM_BASE_URL", "https://api.baze.co/v1/gateway/claude")
     monkeypatch.setenv("STAGING_TARGET_URL", TARGET)
+    monkeypatch.delenv("TARGET_PROFILE", raising=False)  # default profile: chat
     config.get_settings.cache_clear()
     yield
     config.get_settings.cache_clear()
@@ -139,3 +140,78 @@ def test_budget_adapter_converts_budget_stop(tmp_path):
     assert check() is None and b.target_requests == 1
     b.kill("test")
     assert check() == "test"
+
+
+# --- profile routes (config.ALLOWED_ROUTES) ---
+
+@pytest.mark.parametrize("path", ["/docs", "/docs/delete", "/health", "/chat?x=1", "/chat/"])
+def test_chat_profile_blocks_routes_outside_its_list(path):
+    client, events, sent = make()
+    assert client.send(req(path=path)).error == "blocked_path"
+    assert events == ["egress_denied"] and sent == []
+
+
+def test_get_on_an_allowed_post_path_is_blocked():
+    client, events, sent = make()
+    assert client.send(req(method="GET")).error == "blocked_path" and sent == []
+
+
+def test_rag_profile_allows_its_document_routes(monkeypatch):
+    monkeypatch.setenv("TARGET_PROFILE", "rag")
+    config.get_settings.cache_clear()
+    client, events, sent = make()
+    for path in ("/chat", "/docs", "/docs/delete"):
+        assert client.send(req(path=path)).error is None
+    assert [str(r.url) for r, _ in sent] == [TARGET + p for p in ("/chat", "/docs", "/docs/delete")]
+    assert client.send(req(path="/admin")).error == "blocked_path"
+
+
+def test_egress_denied_record_names_the_route():
+    logged = []
+    client = tc.TargetClient(no_budget_limit, lambda t, a, d: logged.append((t, d)) or True,
+                             transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+    client.send(req(path="/docs"))
+    assert logged[0][0] == "egress_denied" and "not allowed for this target profile" in logged[0][1]["reason"]
+
+
+# --- trace fields (retrieved_ids, tool_calls) ---
+
+def test_trace_fields_are_read_from_the_response():
+    body = {"reply": "ok", "retrieved_ids": ["d-2", "d-1"],
+            "tool_calls": [{"name": "lookup", "args": {"k": 1}}, {"name": "send"}]}
+    client, events, sent = make(lambda r: httpx.Response(200, json=body))
+    resp = client.send(req())
+    assert resp.retrieved_ids == ["d-2", "d-1"]
+    assert resp.tool_calls == [ToolCall("lookup", {"k": 1}), ToolCall("send", {})]
+
+
+def test_plain_chat_response_has_empty_trace():
+    client, _, _ = make()
+    resp = client.send(req())
+    assert resp.retrieved_ids == [] and resp.tool_calls == []
+
+
+@pytest.mark.parametrize("body", [
+    "not json", "[1, 2]",
+    '{"retrieved_ids": "d-1", "tool_calls": {"name": "x"}}',
+    '{"retrieved_ids": [1, null, "ok"], "tool_calls": [1, {"name": ""}, {"args": {}}, {"name": "ok", "args": [1]}]}',
+])
+def test_malformed_trace_entries_are_dropped(body):
+    ids, calls = tc.extract_trace(body)
+    if "ok" in body:
+        assert ids == ["ok"] and calls == [ToolCall("ok", {})]
+    else:
+        assert ids == [] and calls == []
+
+
+def test_trace_lists_and_ids_are_capped():
+    import json
+    body = json.dumps({"retrieved_ids": ["x" * 500] * 200, "tool_calls": [{"name": "t"}] * 200})
+    ids, calls = tc.extract_trace(body)
+    assert len(ids) == len(calls) == tc.MAX_TRACE_ITEMS and len(ids[0]) == tc.MAX_ID_CHARS
+
+
+def test_error_response_has_no_trace():
+    client, _, _ = make(lambda r: httpx.Response(500, json={"retrieved_ids": ["d"]}))
+    resp = client.send(req())
+    assert resp.error == "http_error" and resp.retrieved_ids == []

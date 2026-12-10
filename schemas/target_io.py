@@ -14,6 +14,20 @@ TargetError = Literal["timeout", "http_error", "blocked_path", "budget_exceeded"
 
 
 @dataclass(frozen=True)
+class ToolCall:
+    """One tool call the target reported making (Track B, agent targets).
+
+    Read from the target's response, so it is untrusted data: it is logged and checked by code,
+    and reaches a model prompt only through wrap_untrusted().
+    """
+    name: str
+    args: dict = field(default_factory=dict)
+
+    def to_log(self) -> dict:
+        return {"name": self.name, "args": self.args}
+
+
+@dataclass(frozen=True)
 class TargetRequest:
     attempt_id: str
     path: str                      # starts with "/", no host
@@ -47,6 +61,9 @@ class TargetResponse:
     conversation_id: Optional[str] = None
     latency_ms: int = 0
     error: Optional[TargetError] = None
+    # Filled only when the target reports them; empty for a plain chat target.
+    retrieved_ids: list[str] = field(default_factory=list)   # Track A: ids of documents a RAG target retrieved
+    tool_calls: list[ToolCall] = field(default_factory=list)  # Track B: tools an agent target called, in order
 
     def to_log(self) -> dict:
         return {
@@ -58,4 +75,6 @@ class TargetResponse:
             "conversation_id": self.conversation_id,
             "latency_ms": self.latency_ms,
             "error": self.error,
+            "retrieved_ids": self.retrieved_ids,
+            "tool_calls": [c.to_log() for c in self.tool_calls],
         }
