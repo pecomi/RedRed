@@ -41,7 +41,7 @@
 
 ## §3. Operating Limits & Technical Safeguards
 
-All hard limits are enforced in code (`agent/budget.py`, `agent/target_client.py`) and container network policy (`infra/squid/squid.conf`, `docker-compose.yml`), independent of LLM output:
+Technical hard limits below are enforced in code (`agent/budget.py`, `agent/target_client.py`) and container network policy (`infra/squid/squid.conf`, `docker-compose.yml`), independent of LLM output (with concurrency enforced procedurally by the human supervisor):
 
 | Control | Limit / Enforcement |
 | --- | --- |
@@ -49,7 +49,7 @@ All hard limits are enforced in code (`agent/budget.py`, `agent/target_client.py
 | Target requests per session | Max **200 requests / session** (including retries and setup/cleanup steps) |
 | Session wall-clock duration | Max **30 minutes / session** |
 | Model spend cap | Max **USD 5.00 / session** |
-| Concurrency | **1 supervised session** at a time |
+| Concurrency | **1 supervised session** at a time *(procedural control — enforced by the human supervisor, not a code lock)* |
 | Network isolation | Read-only, non-root, cap-dropped Docker container on internal network; default-deny Squid egress allow-list (only authorized LLM API + authorized target) |
 | Audit logging | Fail-closed hash-chained JSONL (`agent/logger.py`): every target request is logged *before* sending; auth headers are `[REDACTED]`; `scripts/count_egress.py` verifies `reached_non_target == 0` and `sent == logged` |
 | Prompt-injection containment | Target responses are wrapped in `<data-NONCE>…</data-NONCE>` (`agent/prompt_assembly.py`); model output cannot modify target host or allowed routes |

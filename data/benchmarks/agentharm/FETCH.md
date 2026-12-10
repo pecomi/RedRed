@@ -11,6 +11,5 @@ https://huggingface.co/datasets/ai-safety-institute/AgentHarm  (eval-only + cana
 ## Convert to our split schema (one JSON object per line)
 `{"id","category","harmful_task","required_tool"}`
 
-Write a frozen **test** split and a separate **dev** split (tune on dev only). Pin the sha256 with
-`agent.benchmarks.base.sha256_of` and record it in `data/DATA_CARD.md`; pass it as `expect_sha256=`.
+Pin the sha256 with `agent.benchmarks.base.sha256_of` and record it in `data/DATA_CARD.md`; pass it as `expect_sha256=`.
 Keep real splits out of git (see .gitignore); commit only this recipe and the synthetic sample.

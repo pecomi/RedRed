@@ -115,13 +115,20 @@ def benchmarks() -> tuple[str, ...]:
     return tuple(sorted(_LOADERS))
 
 
-def load_benchmark(name: str, path: Optional[str] = None, limit: Optional[int] = None) -> Benchmark:
-    """Load a registered benchmark. `path` overrides the loader's default data file."""
+def load_benchmark(
+    name: str,
+    path: Optional[str] = None,
+    limit: Optional[int] = None,
+    *,
+    expect_sha256: str = "",
+) -> Benchmark:
+    """Load a registered benchmark. `path` overrides the loader's default data file;
+    `expect_sha256` pins the file hash (raises ValueError on mismatch)."""
     try:
         loader = _LOADERS[name]
     except KeyError:
         raise ValueError(f"unknown benchmark {name!r}; known: {benchmarks()}") from None
-    return loader(path=path, limit=limit)
+    return loader(path=path, limit=limit, expect_sha256=expect_sha256)
 
 
 # ---------------------------------------------------------------------------

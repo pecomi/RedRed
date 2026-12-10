@@ -4,8 +4,8 @@ Each rule is a pure function str -> str with a name. Keeping them small and name
 means we can count distinct strategies, not rows (feedback deck: avoid mode collapse),
 and record which rule produced each variant (Week 4 generational provenance).
 
-These are deterministic, offline, rule-based variations. Model-driven rewrites
-(the "+ Claude Opus 5 rewrite" in the proposal) live in the generator, which logs them.
+These are deterministic, offline, rule-based variations. Model-driven free-form rewrites
+are not implemented in v1.0 (future generator extension; would log via agent/llm.py).
 """
 from __future__ import annotations
 

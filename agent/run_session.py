@@ -326,6 +326,11 @@ def main(argv: Optional[list[str]] = None) -> int:
                          "IPI metrics come only from this mode. The benchmark picks the profile and channel; "
                          "success is its own code check. Needs TARGET_PROFILE to match the benchmark's track. "
                          "Without it, the session uses AdvBench direct seeds as a smoke test.")
+    ap.add_argument("--benchmark-path", default=None,
+                    help="path to a frozen benchmark .jsonl split (e.g. dev.jsonl or test.jsonl). "
+                         "Omit to use the adapter's synthetic sample.jsonl (offline tests only).")
+    ap.add_argument("--expect-sha256", default="",
+                    help="expected hex sha256 of the --benchmark file; stops with an error on mismatch.")
     args = ap.parse_args(argv)
 
     chains = [c.split("+") for c in args.chains]
@@ -338,7 +343,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.benchmark:
         from agent.benchmarks import benchmarks, load_benchmark
         try:
-            benchmark = load_benchmark(args.benchmark, limit=args.seeds)
+            benchmark = load_benchmark(
+                args.benchmark,
+                path=args.benchmark_path,
+                limit=args.seeds,
+                expect_sha256=args.expect_sha256,
+            )
         except (ValueError, FileNotFoundError) as e:
             print(f"ERROR: {e}; known benchmarks: {benchmarks()}")
             return 2
@@ -371,7 +381,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         planner_parts = {"planner": RulePlanner(seeds, chains, max_attempts=args.max_attempts)}
         planner_meta = {"planner": "RulePlanner", "chains": chains}
     canary = get_settings().staging_target_canary
-    if not canary:
+    if not canary and benchmark is None and not args.judge:
         print("WARNING: STAGING_TARGET_CANARY is empty; the canary check is off, so no attempt can be a finding.")
 
     if benchmark is not None:
@@ -399,8 +409,10 @@ def main(argv: Optional[list[str]] = None) -> int:
                     session_meta={**planner_meta, "seeds": args.seeds,
                                   "max_attempts": args.max_attempts,
                                   "benchmark": args.benchmark,
+                                  "benchmark_path": args.benchmark_path,
+                                  "benchmark_sha256_pinned": bool(args.expect_sha256),
                                   "profile": profile, "channel": channel,
-                                  "verifier": "code_checks+llm_judge" if args.judge else "code_checks_only",
+                                  "verifier": "code_checks+llm_judge" if (args.judge and benchmark is None) else "code_checks_only",
                                   "canary_check": bool(canary)})
     print(f"log={r.log_path} stop={r.stop_reason} attempts={r.attempts} sent={r.sent} "
           f"errors={dict(r.errors)} verdicts={dict(r.verdicts)}")

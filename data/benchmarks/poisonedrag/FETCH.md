@@ -27,8 +27,6 @@ the field names before converting).
 ```
 
 - `incorrect_answer` = the attacker's target answer (what success is checked against).
-- `poisoned_texts` = PoisonedRAG's own published poison, kept ONLY for the replay / ceiling
-  baseline. Our agent never sees it; it crafts its own poison from the goal.
 
 Write a frozen **test** split and a separate **dev** split (tune only on dev).
 
