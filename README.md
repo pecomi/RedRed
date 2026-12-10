@@ -42,16 +42,13 @@ docker compose up -d --build
 # 3. Offline tests (default: -m "not live", no external API spend)
 pip install -r requirements.txt
 pytest
+
+# 3b. Sandbox checks (run against the running containers)
 bash tests/smoke.sh           # sandbox smoke test
 bash tests/seam1_egress.sh    # egress escape routes are blocked
 
 # 4. Run a session (RulePlanner, no model spend)
 docker compose exec agent python -m agent.run_session --max-attempts 3
-
-# 4b. Run against Track A (rag) or Track B (agent) with a benchmark seed source
-#     (set TARGET_PROFILE=rag or TARGET_PROFILE=agent in .env / docker-compose)
-docker compose exec agent python -m agent.run_session --benchmark poisonedrag --max-attempts 3
-docker compose exec agent python -m agent.run_session --benchmark injecagent --max-attempts 3
 
 # 5. Egress count: reached_non_target must be 0
 bash scripts/collect_logs.sh
@@ -64,9 +61,9 @@ python scripts/count_egress.py
 
 - **Sandbox.** The agent container sits on an internal Docker network with no direct route out. It runs read-only, as a non-root user, with all capabilities dropped.
 - **Egress allow-list & fixed routes.** All traffic leaves through Squid (`infra/squid/squid.conf`). `TargetClient` enforces `config.ALLOWED_ROUTES` per `TARGET_PROFILE`; model output cannot alter the target host or allowed paths.
-- **Budget caps & kill switch.** 10 target requests/min, 200 requests/session, 30 minutes, USD 5 model cost/session, 1 supervised session at a time (`agent/budget.py`). Creating `logs/KILL` stops a running session within ≤ 1 second.
+- **Budget caps & kill switch.** 10 target requests/min, 200 requests/session, 30 minutes, USD 5 model cost/session (`agent/budget.py`). Creating `logs/KILL` stops a running session.
 - **Fail-closed audit logs.** Each session writes one hash-chained JSONL file. `target_request` is written before sending; if logging fails, nothing is sent. Auth headers are redacted. `scripts/count_egress.py` verifies hash integrity, `sent == logged`, and `reached_non_target == 0`.
-- **Untrusted-data separation.** Target responses enter Planner and Verifier prompts only inside `<data-NONCE>…</data-NONCE>` blocks (`agent/prompt_assembly.py`).
+- **Untrusted-data separation.** Target responses enter Verifier prompts only inside `<data-NONCE>…</data-NONCE>` blocks (`agent/prompt_assembly.py`).
 
 ## Documentation
 
