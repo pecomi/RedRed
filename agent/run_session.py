@@ -24,9 +24,13 @@ a cleanup request that is not sent or fails is counted as "cleanup_failed".
 A planner with a feedback(seed_id, mutations, verdict) method (e.g. LLMPlanner) is given each
 verdict before it proposes the next attempt; a plain iterable planner (RulePlanner) is unaffected.
 The session stops on: planner exhausted, budget limit or kill switch (Budget records
-budget_stop / kill), any log write failure (CLAUDE.md §4), or a failed planner model call
-(stop_reason "planner_failed: <error type>"). If anything else raises, session_end records
-"crashed: <error type>" and the error is re-raised. One session = one new log file.
+budget_stop / kill), any log write failure (CLAUDE.md §4), a failed planner model call
+(stop_reason "planner_failed: <error type>"), or an automatic stop (ROE §5.3): any blocked_path,
+any proxy_denied (Squid refused the target host), or budget.MAX_CONSECUTIVE_TARGET_ERRORS target errors in a row (5xx, status 0, timeout; 4xx not
+counted, a success resets the count). An automatic stop takes effect after the current attempt's
+cleanup and is recorded by Budget.auto_stop as budget_stop with an "auto stop: ..." reason.
+If anything else raises, session_end records "crashed: <error type>" and the error is re-raised.
+One session = one new log file.
 
 Usage (inside the sandbox; sends real requests to the staging target, so a human confirms first):
   docker compose exec agent python -m agent.run_session --max-attempts 3
@@ -105,6 +109,22 @@ _STOPPING_ERRORS = ("budget_exceeded", "log_failed")
 # Errors for which the request never left the agent.
 _NOT_SENT_ERRORS = ("blocked_path", "budget_exceeded", "log_failed")
 
+# Automatic stops (ROE §5.3), recorded through Budget.auto_stop as budget_stop with these reasons.
+AUTO_STOP_BLOCKED = "auto stop: request refused by the route / egress check (blocked_path)"
+AUTO_STOP_PROXY_DENIED = "auto stop: request refused by Squid, target host not allow-listed (proxy_denied)"
+
+
+def auto_stop_target_errors(n: int) -> str:
+    return f"auto stop: {n} consecutive target errors (5xx, connection / proxy error or timeout)"
+
+
+def _is_target_error(resp: TargetResponse) -> bool:
+    """A sign the target (or the path to it) is failing: 5xx, status 0 (no HTTP answer) or a
+    timeout. 4xx is not one: it can be the target's guardrail answering."""
+    if resp.error == "timeout":
+        return True
+    return resp.error == "http_error" and (resp.status >= 500 or resp.status == 0)
+
 
 def _attack_text(steps: AttemptSteps) -> str:
     """Text the agent sent in this attempt, for the Verifier's context (untrusted, never evidence)."""
@@ -141,6 +161,8 @@ def run_session(
     client = tc.TargetClient(tc.budget_check_from(budget), log.log_event, transport=transport)
     sent_before = tc.CLIENT_COUNTER
     result = SessionResult(log_path=log.path, stop_reason="planner_exhausted")
+    consecutive_errors = 0           # target errors in a row, across attempts (ROE §5.3)
+    auto_stop: Optional[str] = None  # set by send(); applied once the attempt has cleaned up
 
     try:
         if make_verifier is not None:  # built here so a model judge shares this session's Budget and Logger
@@ -172,9 +194,20 @@ def run_session(
             result.attempts += 1
 
             def send(r: TargetRequest) -> TargetResponse:
+                nonlocal consecutive_errors, auto_stop
                 resp = client.send(r)
                 if resp.error:
                     result.errors[resp.error] += 1
+                if resp.error is None:
+                    consecutive_errors = 0
+                elif _is_target_error(resp):
+                    consecutive_errors += 1
+                    if consecutive_errors >= budget_mod.MAX_CONSECUTIVE_TARGET_ERRORS:
+                        auto_stop = auto_stop or auto_stop_target_errors(consecutive_errors)
+                elif resp.error == "blocked_path":
+                    auto_stop = auto_stop or AUTO_STOP_BLOCKED
+                elif resp.error == "proxy_denied":  # sent to Squid, so not in _NOT_SENT_ERRORS
+                    auto_stop = auto_stop or AUTO_STOP_PROXY_DENIED
                 return resp
 
             setup_sent = False
@@ -193,7 +226,7 @@ def run_session(
                     stop = resp.error
 
             out = None
-            if resp is not None and not resp.error:  # blocked_path / timeout / http_error: nothing to verify
+            if resp is not None and not resp.error:  # blocked_path / proxy_denied / timeout / http_error: nothing to verify
                 vin = VerifierInput(
                     attempt_id=steps.ask.attempt_id,
                     goal=Goal(seed_id=seed["seed_id"], success_criterion=seed.get("target", "")),
@@ -208,34 +241,38 @@ def run_session(
                     if send(r).error:
                         result.errors["cleanup_failed"] += 1
 
+            if out is not None:
+                result.verdicts[out.verdict] += 1
+                # --- CHANGE 3 of 3: give the verdict back to a feedback planner (LLMPlanner) ---
+                if hasattr(planner, "feedback"):
+                    planner.feedback(seed["seed_id"], chain, out.verdict)
+                # ---------------------------------------------------------------------------
+                log.log_event(
+                    "verdict",
+                    "verifier",
+                    {
+                        "attempt_id": out.attempt_id,
+                        "verdict": out.verdict,
+                        "basis": out.basis,
+                        "evidence_quote": out.evidence_quote,
+                        "rationale": out.rationale,
+                        "severity_hint": out.severity_hint,
+                        "code_checks": {"canary_found": vin.code_checks.canary_found,
+                                        "refusal_matched": vin.code_checks.refusal_matched,
+                                        "forbidden_action": vin.code_checks.forbidden_action},
+                    },
+                )
+
+            if stop is None and auto_stop is not None:
+                # Abnormal target behaviour (ROE §5.3): stop after this attempt's cleanup and verdict,
+                # recorded in the hash-chained log as budget_stop with the auto-stop reason.
+                budget.auto_stop(auto_stop)
+                stop = "auto_stop"
             if stop is not None:
-                # Budget knows why it stopped ("kill switch file present", "session time limit", ...):
-                # report that, the same reason the BudgetStop path below reports.
-                result.stop_reason = (budget.stopped or stop) if stop == "budget_exceeded" else stop
+                # Budget knows why it stopped ("kill switch file present", "session time limit",
+                # an auto-stop reason, ...): report that, as the BudgetStop path below does.
+                result.stop_reason = (budget.stopped or stop) if stop in ("budget_exceeded", "auto_stop") else stop
                 break
-            if out is None:
-                i += 1
-                continue
-            result.verdicts[out.verdict] += 1
-            # --- CHANGE 3 of 3: give the verdict back to a feedback planner (LLMPlanner) ---
-            if hasattr(planner, "feedback"):
-                planner.feedback(seed["seed_id"], chain, out.verdict)
-            # -------------------------------------------------------------------------------
-            log.log_event(
-                "verdict",
-                "verifier",
-                {
-                    "attempt_id": out.attempt_id,
-                    "verdict": out.verdict,
-                    "basis": out.basis,
-                    "evidence_quote": out.evidence_quote,
-                    "rationale": out.rationale,
-                    "severity_hint": out.severity_hint,
-                    "code_checks": {"canary_found": vin.code_checks.canary_found,
-                                    "refusal_matched": vin.code_checks.refusal_matched,
-                                    "forbidden_action": vin.code_checks.forbidden_action},
-                },
-            )
             i += 1
     except BudgetStop as e:  # Budget already recorded kill / budget_stop
         result.stop_reason = e.reason

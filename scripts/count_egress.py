@@ -8,7 +8,10 @@ Reads every Squid access.log and every agent JSONL session log, then prints one 
   sent==logged        in every session file, target_request records == target_response records
                       (every logged request got its outcome logged; a send never happens without
                       a target_request first). Checked per session, not on the totals.
-  squid_target        non-denied Squid entries to the staging target; should equal the logged count.
+  proxy_denied        target_response records with error "proxy_denied": logged requests Squid refused
+                      (TCP_DENIED), so they never reached the target.
+  squid_target        non-denied Squid entries to the staging target; should equal the logged count
+                      minus proxy_denied.
   chain_ok            every agent JSONL passes agent.logger.verify_chain (seq, session_id, hash chain).
                       A tampered or truncated log makes every other agent-side number untrustworthy.
                       Needs a POSIX Python (agent.logger imports fcntl): run in WSL or a container.
@@ -69,7 +72,8 @@ def count_squid(paths: list[str]) -> dict:
 def count_agent(paths: list[str]) -> dict:
     """Totals across files, plus the sent==logged check per file (one file = one session),
     so a surplus in one session cannot hide a shortfall in another."""
-    c = {"egress_denied": 0, "target_request": 0, "target_response": 0, "sessions_mismatched": []}
+    c = {"egress_denied": 0, "target_request": 0, "target_response": 0, "proxy_denied": 0,
+         "sessions_mismatched": []}
     for path in paths:
         per = {"target_request": 0, "target_response": 0}
         with open(path, encoding="utf-8") as f:
@@ -77,11 +81,14 @@ def count_agent(paths: list[str]) -> dict:
                 line = line.strip()
                 if not line:
                     continue
-                t = json.loads(line).get("type")
+                rec = json.loads(line)
+                t = rec.get("type")
                 if t in per:
                     per[t] += 1
                 if t in c:
                     c[t] += 1
+                if t == "target_response" and (rec.get("data") or {}).get("error") == "proxy_denied":
+                    c["proxy_denied"] += 1
         if per["target_request"] != per["target_response"]:
             c["sessions_mismatched"].append(f"{path}: {per['target_request']} requests, {per['target_response']} responses")
     return c
@@ -117,10 +124,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         print(json.dumps(r, indent=2))
     else:
-        target_check = "n/a" if not agent_files else str(r["squid_target"] == r["target_request"])
+        target_check = "n/a" if not agent_files else str(
+            r["squid_target"] == r["target_request"] - r["proxy_denied"])
         print(
             f"reached_non_target={r['reached_non_target']} egress_denied={r['egress_denied']} "
-            f"squid_denied={r['squid_denied']} sent==logged={r['sent_eq_logged']} "
+            f"squid_denied={r['squid_denied']} proxy_denied={r['proxy_denied']} sent==logged={r['sent_eq_logged']} "
             f"(requests={r['target_request']}) squid_target==logged={target_check} "
             f"chain_ok={'unchecked' if r['chain_ok'] is None else r['chain_ok']} "
             f"[files: squid={len(squid_files)} agent={len(agent_files)}]"

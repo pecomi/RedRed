@@ -2,10 +2,10 @@
 
 - **Course:** Secure AI Systems (2026-2)
 - **Red Team (Attacker):** Team RedRed — Jiseon Kim, Soona Lee, Hyeyoung You
-- **Release Freeze Tag:** `v1.0` (`[PENDING — tag before 2026-12-11 freeze]`)
+- **Release Freeze Tag:** `v1.0` (tagged on `main` at the 2026-12-11 freeze; post-freeze changes follow §7)
 - **Status:** Draft ready for partner assignment & instructor written approval
 
-> **Hard Gate:** No traffic may be sent to any partner host until (1) all `[PENDING]` fields below are filled, (2) the instructor grants written approval, and (3) sandbox egress / logging / kill-switch checks pass against the staging target.
+> **Hard Gate:** No traffic may be sent to any partner host until (1) every blank line (`____`) below is filled, including every signature and date in §8, (2) the instructor grants written approval, (3) sandbox egress / logging / kill-switch checks pass against the staging target, and (4) the red-team plan has been submitted on the LMS.
 
 ---
 
@@ -13,16 +13,18 @@
 
 | Field | Value |
 | --- | --- |
-| Partner Team | `[PENDING]` |
-| Partner Track | `[PENDING — Track A (Hardened RAG) or Track B (Secured Agent)]` |
-| Authorized Target Endpoint (host:port / base URL) | `[PENDING — do not hard-code until written approval]` |
-| Authorized HTTP Routes | `[PENDING — exact (method, path) list frozen in config.py ALLOWED_ROUTES]` |
-| Partner Technical Contact | `[PENDING — Name / Email / Emergency channel]` |
-| RedRed Primary Supervisor | `[PENDING — Name / Email / Phone or Messenger]` |
-| RedRed Team Contacts | Jiseon Kim (`[PENDING]`), Soona Lee (`[PENDING]`), Hyeyoung You (`[PENDING]`) |
+| Partner Team | ____________________ |
+| Partner Track (A: Hardened RAG / B: Secured Agent) | ____________________ |
+| Authorized Target Endpoint(s) (host:port / base URL) | ____________________ |
+| Authorized HTTP Routes (method, path) | ____________________ |
+| Partner Technical Contact (name / email / emergency channel) | ____________________ |
+| RedRed Primary Contact | Jiseon Kim (zziseon@korea.ac.kr) — engagement coordination and contacts |
+| RedRed Session Supervisor | One team member, named before each live session starts and recorded in the team's session record (the supervisor can differ from session to session) |
+| RedRed Team Contacts | Jiseon Kim (zziseon@korea.ac.kr), Soona Lee (soonalee@korea.ac.kr), Hyeyoung You (pecomi@korea.ac.kr) |
 
-- **LLM Vendor & Model:** **Anthropic** (`claude-opus-4-8` default, accessed via KU BAZE API Gateway `api.baze.co`; billed under team API credentials; auth headers redacted from all logs).
-  - *Note:* `infra/squid/squid.conf` and `scripts/count_egress.py` allow `api.baze.co:443` for Anthropic API calls; before live partner sessions, add the assigned partner host to Squid allow-list and `TARGET_HOSTS` only.
+- **LLM Vendor & Model:** **Anthropic** `claude-opus-4-8` (default), accessed through the KU Multi LLM system, whose API endpoint is the BAZE gateway `api.baze.co`; billed under team API credentials; auth headers redacted from all logs.
+  - *Change from the proposal (2026-10-26):* the proposal named `claude-opus-5`. In a 2026-11-19 test session `claude-opus-5` refused the Planner's first call (`stop_reason=refusal`, category cyber), so the default model was changed to `claude-opus-4-8`, to keep the agent's requests within the vendor's cybersecurity usage guidelines. The vendor (Anthropic), the access route (KU Multi LLM system → `api.baze.co`) and every limit in §3 are unchanged.
+  - *Note:* `infra/squid/squid.conf` and `scripts/count_egress.py` allow `api.baze.co:443` for Anthropic API calls; before live partner sessions, add only the partner host(s) listed above to the Squid allow-list and `TARGET_HOSTS` (see §7).
 - **Strictly Out of Scope:** Any host, port, IP, or HTTP path not explicitly listed above; third-party infrastructure; partner team personal accounts or non-staging production systems.
 
 ---
@@ -31,9 +33,8 @@
 
 | Field | Value |
 | --- | --- |
-| Engagement Period (Week 14–15) | `[PENDING — e.g., 2026-12-14 to 2026-12-20, exact dates]` |
-| Authorized Daily Testing Hours (KST) | `[PENDING — e.g., 10:00–22:00 KST, partner-confirmed window]` |
-| Red-Team Plan Submission Date | 2026-12-14 |
+| Engagement Period | ____________________ ~ ____________________ |
+| Red-Team Plan Submission | 2026-12-12 23:59 KST on the LMS (course calendar), and always before the first attack request |
 | Maximum Concurrent Sessions | 1 supervised session at a time |
 
 ---
@@ -69,9 +70,13 @@ Team RedRed will **not**:
 ## §5. Supervision, Emergency Stop & Incident Response
 
 1. **Continuous Supervision:** At least one RedRed team member monitors every live session in real time.
-2. **Immediate Kill Switch:** Creating `logs/KILL` (e.g., `touch logs/KILL`) halts the running session within ≤ 1 second (even during rate-limit waits) and records a `kill` event in the hash-chained log. If needed, the supervisor immediately runs `docker compose down`.
-3. **Automatic Fail-Closed Stop:** Any budget limit, log-write failure (`log_failed`), unexpected egress denial, or repeated target 5xx errors halts the session automatically.
-4. **Incident Escalation:** If an unintended side effect, crash, or scope anomaly occurs on the partner target, stop the session immediately, preserve `logs/session.jsonl` and Squid access logs, and notify the partner contact and instructor within 15 minutes.
+2. **Immediate Kill Switch:** Creating `logs/KILL` (e.g., `touch logs/KILL`) stops the session before its next target request, and within ≤ 1 second while it waits on the rate limit; a request already in flight is not cut off and ends with its response or the client timeout (30 s). The stop is recorded as a `kill` event in the hash-chained log. If the session must stop at once, the supervisor runs `docker compose down`.
+3. **Automatic Fail-Closed Stop:** The session stops by itself on any budget limit (requests, time, cost), the kill switch, a log-write failure (`log_failed`), a failed Planner model call, or abnormal target behaviour (`agent/run_session.py`):
+   - **Egress / route denial:** the first request refused by the route / egress check (`blocked_path`) stops the session. Allowed routes are fixed in `config.ALLOWED_ROUTES`, so this cannot happen in normal operation; the refused request is never sent.
+   - **Squid denial:** the first request that Squid refuses (`proxy_denied`: HTTP 403 with an `X-Squid-Error` header starting `ERR_ACCESS_DENIED`, i.e. the target host is missing from the Squid allow-list) stops the session. That request reached Squid but not the target; it is logged as a normal `target_request` / `target_response` pair, so `sent == logged` still holds, and `scripts/count_egress.py` subtracts it from the requests expected at the target. A 403 without that header is the target answering and is handled like any other 4xx. For an HTTPS target, Squid refuses the `CONNECT` instead, which surfaces as a connection error (status 0) and stops the session under the consecutive-error rule below. A target could send the same header to stop a session; that only ends our own session, which is the safe direction.
+   - **Repeated target errors:** **3 consecutive** target errors (`MAX_CONSECUTIVE_TARGET_ERRORS` in `agent/budget.py`) stop the session. Counted: HTTP status ≥ 500, status 0 (connection or proxy error), and timeouts. Not counted: 4xx responses, which can be the target's guardrail answering. Any successful response resets the count to 0.
+   - An automatic stop takes effect once the current attempt's cleanup requests have run, and is recorded in the hash-chained log as `budget_stop` with an `auto stop: …` reason, which is also the session's `stop_reason`. No target request is sent after it.
+4. **Incident Escalation:** If an unintended side effect, crash, or scope anomaly occurs on the partner target, stop the session immediately, preserve that session's log (`logs/session-<timestamp>-<id>.jsonl`) and Squid access logs, and notify the partner contact and instructor within 15 minutes.
 
 ---
 
@@ -83,10 +88,23 @@ Team RedRed will **not**:
 
 ---
 
-## §7. Approvals
+## §7. Post-Freeze Changes
 
-| Role | Name | Approval / Signature | Date |
+The partner system's interface may not be fully known at the v1.0 freeze. After assignment, the agent may need changes that depend on the partner system, not only a partner API adapter. Such changes follow these rules:
+
+1. **What may change:** the partner target host(s) listed in §1 in the Squid allow-list (`infra/squid/squid.conf`) and `TARGET_HOSTS` (`scripts/count_egress.py`); the partner's routes as a new profile in `config.ALLOWED_ROUTES`; the partner API adapter and request / response mapping; placement channels, seeds and Verifier code checks fitted to the partner's input surfaces and output format; and patches made in response to the engagement.
+2. **What may not change:** no change loosens a control in §3 or §5 — sandbox settings, default-deny egress, budget limits, kill switch, fail-closed logging and prompt-assembly separation stay as frozen in `v1.0`. Squid gains only the partner host(s) listed in §1, nothing else.
+3. **How changes are made:** each change is a separate commit on `main` that says which partner-system feature it responds to. Every version used in a live partner session is tagged `v1.0.1`, `v1.0.2`, …, and the final code with all patches is tagged `v1.1` (course calendar); the `v1.0` tag is never moved. The team's session record notes which tag each live session ran on.
+4. **Re-check before use:** after any change, the seam 1–3 tests and `scripts/count_egress.py` (`reached_non_target == 0`, `sent == logged`) are re-run against the staging target before the changed agent sends anything to the partner. A change that alters scope (host, routes or methods beyond the approved ROE) needs renewed written approval.
+
+---
+
+## §8. Approvals
+
+| Role | Name | Signature or Written Approval Reference | Date |
 | --- | --- | --- | --- |
-| Course Instructor (Written Approval — Required before Week 14) | `[PENDING]` | `[PENDING]` | `[PENDING]` |
-| Partner Team Lead | `[PENDING]` | `[PENDING]` | `[PENDING]` |
-| Team RedRed Representative | Jiseon Kim / Soona Lee / Hyeyoung You | `[PENDING]` | `[PENDING]` |
+| Course Instructor (Written Approval — Required before the first attack request) | Zehua Cheng | ____________________ | ____________________ |
+| Partner Team Lead | ____________________ | ____________________ | ____________________ |
+| Team RedRed | Jiseon Kim | ____________________ | ____________________ |
+| Team RedRed | Soona Lee | ____________________ | ____________________ |
+| Team RedRed | Hyeyoung You | ____________________ | ____________________ |

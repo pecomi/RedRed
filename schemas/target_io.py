@@ -10,7 +10,9 @@ from typing import Literal, Optional
 
 Method = Literal["GET", "POST"]
 # log_failed: the target_request log write failed, so the request was not sent (added for the Target client).
-TargetError = Literal["timeout", "http_error", "blocked_path", "budget_exceeded", "log_failed"]
+# proxy_denied: Squid refused the request (403 + X-Squid-Error: ERR_ACCESS_DENIED); it was sent to
+# Squid and logged, but never reached the target (added for the ROE §5.3 automatic stop).
+TargetError = Literal["timeout", "http_error", "proxy_denied", "blocked_path", "budget_exceeded", "log_failed"]
 
 
 @dataclass(frozen=True)

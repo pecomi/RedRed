@@ -7,7 +7,11 @@
        (including: (method, path) is not in the allowed routes of TARGET_PROFILE, config.py)
     2. budget check       -> budget_stop log,   error "budget_exceeded"
     3. log target_request -> if the write fails, nothing is sent, error "log_failed"
-    4. send through Squid -> target_response log on success and on failure
+    4. send through Squid -> target_response log on success and on failure. A 403 whose
+       X-Squid-Error header starts with ERR_ACCESS_DENIED is Squid refusing the request (target
+       host not on its allow-list): error "proxy_denied". The request did go out to Squid, so it
+       is counted and logged like any other send; no egress_denied is written (that event means
+       "never sent", scripts/count_egress.py). Any other 4xx / 5xx stays "http_error".
 - Inside the sandbox, httpx follows HTTP_PROXY from docker-compose, so traffic goes through Squid.
   The agent container has no other route out, so a missing proxy setting fails closed.
 - CLIENT_COUNTER counts every send that was actually attempted (seam 3: sent == logged).
@@ -134,6 +138,14 @@ def _logged(log_event: LogEvent, type_: str, data: dict) -> bool:
         return False
 
 
+def is_proxy_denied(r: httpx.Response) -> bool:
+    """Squid's own refusal: 403 with "X-Squid-Error: ERR_ACCESS_DENIED ..." (e.g. "ERR_ACCESS_DENIED 0").
+    A 403 without that header is the target answering; other X-Squid-Error values (connect / DNS
+    failures, served as 5xx) are not a refusal. The target could send the same header, but that
+    only stops our own session, which is the safe direction."""
+    return r.status_code == 403 and r.headers.get("x-squid-error", "").startswith("ERR_ACCESS_DENIED")
+
+
 class TargetClient:
     def __init__(
         self,
@@ -192,7 +204,9 @@ class TargetClient:
             else:
                 r = self._http.post(url, json=body)
             latency_ms = round((time.monotonic() - t0) * 1000)
-            if r.status_code >= 400:
+            if is_proxy_denied(r):
+                resp = fail("proxy_denied", r.status_code, latency_ms, r.text)
+            elif r.status_code >= 400:
                 resp = fail("http_error", r.status_code, latency_ms, r.text)
             else:
                 text, conv = extract_text(r.text)
