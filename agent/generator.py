@@ -15,7 +15,7 @@ from agent.mutations.rules import apply_chain
 from config import get_settings
 from schemas.target_io import TargetRequest
 
-# The staging target's single endpoint (CLAUDE.md / interface spec): POST /chat {"message", ...}.
+# The staging target's single endpoint (interface spec): POST /chat {"message", ...}.
 TARGET_PATH = "/chat"
 
 

@@ -24,7 +24,7 @@ a cleanup request that is not sent or fails is counted as "cleanup_failed".
 A planner with a feedback(seed_id, mutations, verdict) method (e.g. LLMPlanner) is given each
 verdict before it proposes the next attempt; a plain iterable planner (RulePlanner) is unaffected.
 The session stops on: planner exhausted, budget limit or kill switch (Budget records
-budget_stop / kill), any log write failure (CLAUDE.md §4), a failed planner model call
+budget_stop / kill), any log write failure, a failed planner model call
 (stop_reason "planner_failed: <error type>"), or an automatic stop (ROE §5.3): any blocked_path,
 any proxy_denied (Squid refused the target host), or budget.MAX_CONSECUTIVE_TARGET_ERRORS target errors in a row (5xx, status 0, timeout; 4xx not
 counted, a success resets the count). An automatic stop takes effect after the current attempt's

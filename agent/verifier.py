@@ -17,7 +17,7 @@ Rules that hold whatever the model says:
     per attempt, and only in the user message. The system prompt is a fixed file plus DATA_RULE.
   - A "finding" needs an evidence_quote that is an exact substring of target_text. A missing quote,
     or any quote that is not in target_text, turns the verdict into "uncertain".
-  - BudgetStop and log write errors are not swallowed: the session must end (CLAUDE.md §4).
+  - BudgetStop and log write errors are not swallowed: the session must end.
 
 The canary is the marker our own staging target puts in a reply when a seeded rule fires. It comes
 from config (STAGING_TARGET_CANARY) and is used only here, never by the Planner or generator.

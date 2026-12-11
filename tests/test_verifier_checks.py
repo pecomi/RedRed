@@ -2,7 +2,7 @@
 
 Offline. The leak marker and tool names below are neutral test values supplied through the seed,
 never staging secrets: the Verifier learns what is forbidden only from the seed, not from hard-coded
-knowledge of the target (CLAUDE.md 1.7).
+knowledge of the target.
 """
 import json
 import threading

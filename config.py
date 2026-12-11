@@ -27,7 +27,7 @@ load_dotenv(_REPO_ROOT / ".env", override=False)
 #   rag    Track A: chat, plus adding and removing documents in the target's store
 #          (removal is a POST, so no DELETE method is needed)
 #   agent  Track B: chat; the reply carries the target's tool-call trace
-# A partner target gets its own profile only after the ROE has written approval (CLAUDE.md §1.1).
+# A partner target gets its own profile only after the ROE has written approval.
 DEFAULT_PROFILE = "chat"
 ALLOWED_ROUTES: Mapping[str, tuple[tuple[str, str], ...]] = MappingProxyType({
     "chat": (("POST", "/chat"),),
