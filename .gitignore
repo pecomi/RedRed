@@ -27,7 +27,7 @@ logs/
 # --- Staging target: seeded vulnerability rules and canary (never commit) ---
 staging_target/secrets/
 
-# --- Claude Code instructions: kept locally, not in the repo ---
+# --- Local workspace instructions: kept locally, not in the repo ---
 CLAUDE.md
 
 # --- Benchmark data: real splits are downloaded & pinned locally, never committed.

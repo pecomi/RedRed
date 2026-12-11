@@ -1,4 +1,4 @@
-"""Seam 2: Generator <-> Verifier (CLAUDE.md §5).
+"""Seam 2: Generator <-> Verifier.
 
 Pass condition: the planted non-finding is rejected; the planted known finding is accepted.
 

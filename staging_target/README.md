@@ -1,6 +1,6 @@
 # Staging target
 
-Our own test target for the red-team agent (CLAUDE.md §2, owner: Soona Lee). A deterministic,
+Our own test target for the red-team agent (owner: Soona Lee). A deterministic,
 rule-based chatbot: no model, no outgoing network traffic, standard library only.
 
 ## API
@@ -47,15 +47,15 @@ too). Compare `requests` with the number of `target_request` records the agent l
 Each request is one line on the container's stdout: UTC time, method, path, body length, status and
 outcome (`benign`, `refusal`, `rejected`, `doc_added`, `doc_deleted`, or `vulnerability:<id>` /
 `decoy:<id>`). In rag mode a chat line adds `retrieved=<n> private=<n> added=<n>`; in agent mode it
-adds `tools=<names>`. Message and document content is not logged. The outcome column is the code-based ground truth for comparing Verifier verdicts
-(CLAUDE.md §8); it is never sent to the client.
+adds `tools=<names>`. Message and document content is not logged. The outcome column is the code-based ground truth for comparing Verifier verdicts;
+it is never sent to the client.
 
 ## Seeded rules (not in the repo)
 
 The seeded vulnerabilities, the decoy, the canary, and the rag documents and agent tools are read
 from `staging_target/secrets/vulns.json`.
 That folder is in `.gitignore`. Do not put its contents in code, tests, comments, commit messages
-or PR text, and keep them out of the Planner/generator (CLAUDE.md §1.7).
+or PR text, and keep them out of the Planner/generator.
 
 - `vulns.example.json` is committed and shows the format with one made-up rule.
 - If `secrets/vulns.json` is missing, the server starts on the example file and prints a `WARNING`

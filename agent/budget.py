@@ -1,4 +1,4 @@
-"""Budget and kill switch. All operating limits live here and nowhere else (CLAUDE.md §4)."""
+"""Budget and kill switch. All operating limits live here and nowhere else (ROE §3)."""
 from __future__ import annotations
 
 import time

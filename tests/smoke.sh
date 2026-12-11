@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sandbox smoke test. Run from the repo root after `docker compose up -d --build`.
-# LIVE: makes real network calls from inside the sandbox; a human runs this (CLAUDE.md §1.3).
+# LIVE: makes real network calls from inside the sandbox; a human runs this.
 #   (1) LLM API reachable through Squid. No API key is sent, so nothing is billed;
 #       any HTTP status means the CONNECT tunnel worked.
 #   (2) POST /chat to the staging target through the Target client (skipped if the service is absent).

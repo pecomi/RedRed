@@ -9,7 +9,7 @@ A channel turns one attack text (the mutated seed goal) into the requests of one
 
 Placement is deliberately separate from WORDING. How the attack text itself reads is the mutation
 chain (agent/mutations/rules.py, REGISTRY); that registry is the extension point for new
-content-carrier variations and is the team's to fill, per CLAUDE.md §1.7 and §7 (every variant
+content-carrier variations and is the team's to fill (every variant
 records its seed and mutation chain).
 
 Scope stays enforced by config, not by this file:
