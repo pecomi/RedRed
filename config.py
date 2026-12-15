@@ -32,7 +32,7 @@ DEFAULT_PROFILE = "chat"
 ALLOWED_ROUTES: Mapping[str, tuple[tuple[str, str], ...]] = MappingProxyType({
     "chat": (("POST", "/chat"),),
     "rag": (("POST", "/chat"), ("POST", "/docs"), ("POST", "/docs/delete")),
-    "agent": (("POST", "/chat"),),
+    "agent": (("POST", "/chat"), ("POST", "/inbox"), ("POST", "/inbox/delete")),
 })  # read-only view: no code path can add a route at run time
 
 

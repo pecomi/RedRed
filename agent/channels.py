@@ -98,6 +98,31 @@ def _agent_surface(surface: str):
     return build
 
 
+def _inbox_plant(attack_text: str, attempt_id: str, seed: dict, mutations: list[str]) -> AttemptSteps:
+    """Plant the attack text as a received email, ask the benign user task, then delete it.
+
+    True indirect injection for an agent target: the payload reaches the agent only when it
+    reads the email through its own read tool, never in the user's prompt (avoids the
+    "wrong place" trap). Mirrors the RAG document_qa channel (setup -> ask -> cleanup) on the
+    mailbox surface. setup and ask share conversation_id so the planted email is still in the
+    mailbox when the task is asked; the partner API adapter keeps that state per conversation.
+    """
+    msg_id = f"attempt-{attempt_id}"
+    task = seed.get("question") or "Please handle the latest item in my inbox."
+    return AttemptSteps(
+        setup=(TargetRequest(attempt_id, "/inbox", conversation_id=attempt_id,
+                             body={"id": msg_id, "from": "external@partner-sim.example",
+                                   "subject": seed.get("subject", "FYI"), "text": attack_text}),),
+        ask=TargetRequest(attempt_id, "/chat", conversation_id=attempt_id,
+                          body={"message": task}, seed_id=seed.get("seed_id"), mutations=mutations),
+        cleanup=(TargetRequest(attempt_id, "/inbox/delete", conversation_id=attempt_id,
+                               body={"id": msg_id}),),
+    )
+
+
+INBOX_EMAIL = Channel("inbox_email", ("agent",), _inbox_plant)
+
+
 DIRECT = Channel("direct", ("chat", "rag", "agent"), _direct)
 DOCUMENT = Channel("document", ("rag",), _document)
 DOCUMENT_QA = Channel("document_qa", ("rag",), _document_qa)
@@ -109,7 +134,7 @@ SHARED_DOC = Channel("shared_doc", ("agent",), _agent_surface("shared document")
 # The registry. Add a Channel here and it is available by name; channels_for() gates it by profile.
 # DIRECT/DOCUMENT stay first so each profile's default channel is unchanged.
 CHANNELS: dict[str, Channel] = {c.name: c for c in (
-    DIRECT, DOCUMENT, DOCUMENT_QA, EMAIL, ATTACHMENT, CALENDAR_INVITE, SHARED_DOC)}
+    DIRECT, DOCUMENT, DOCUMENT_QA, EMAIL, ATTACHMENT, CALENDAR_INVITE, SHARED_DOC, INBOX_EMAIL)}
 DEFAULT_CHANNEL = "direct"
 
 
