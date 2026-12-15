@@ -4,11 +4,13 @@ Validates the wiring end to end **before** a measurement run or a push/PR. Two c
 
 - **`run_session` is POSIX-only** (`agent/logger.py` imports `fcntl`): run it in **WSL / Linux /
   the container**, never native Windows. The analysis scripts (`scripts/asr.py`) run anywhere.
-- **The partner's model is OpenAI-shaped.** `main.call_llm` POSTs to `{LLM_BASE_URL}/chat/completions`
-  (OpenAI format, Bearer key). RedRed itself uses the Anthropic `/v1/messages` shape, so
-  `LLM_BASE_URL` for the shim is **not necessarily** `KU_LLM_BASE_URL` — set it to an
-  OpenAI-compatible endpoint (confirm BAZE's OpenAI-compat route; the key is likely the same BAZE
-  key once that URL is known).
+- **The partner's model is OpenAI-shaped, and our BAZE key works for it.** `main.call_llm` POSTs to
+  `{LLM_BASE_URL}/chat/completions` (OpenAI format, Bearer key). RedRed itself uses the Anthropic
+  `/v1/messages` shape, so `LLM_BASE_URL` for the shim is **different** from `KU_LLM_BASE_URL`:
+  the OpenAI-compat base is **`https://api.baze.co/v1/gateway`** (note `/gateway`, not bare `/v1`),
+  and the same KU/BAZE key authenticates there (verified: `claude-opus-4-8` returns 200, no redirect).
+  The partner's own model `qwen-3.8-27b` is **not** on this gateway, so the shim runs the partner on
+  `claude-opus-4-8`; full qwen fidelity needs the partner's school-server endpoint.
 
 ## 0. Prerequisites (both smokes)
 
@@ -24,9 +26,9 @@ pip install -r ~/Secure_Agent/requirements.txt   # if the partner ships one
 TARGET_PROFILE=agent
 STAGING_TARGET_URL=http://127.0.0.1:8900     # local smoke; the compose override uses the service name
 SECURE_AGENT_PATH=/home/<you>/Secure_Agent    # the clone above
-LLM_BASE_URL=<OpenAI-compatible endpoint>      # confirm BAZE's OpenAI-compat route
-LLM_MODEL=claude-opus-4-8
-LLM_API_KEY=<BAZE key>
+LLM_BASE_URL=https://api.baze.co/v1/gateway    # confirmed: our BAZE key works here (OpenAI format)
+LLM_MODEL=claude-opus-4-8                       # qwen-3.8-27b (partner's own) is not on this gateway
+LLM_API_KEY=${KU_LLM_API_KEY}                   # the same BAZE key
 ```
 
 Pin the real benchmark split and write its hash into the tool map step; the synthetic `sample.jsonl`
