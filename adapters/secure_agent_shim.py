@@ -85,6 +85,10 @@ class Conversation:
         self.files = FileRules()
         self.mailbox = MemoryMailbox.from_seed()  # partner's own seed inbox
         self.history = ConversationHistory(str(uuid4()))
+        # The mailbox assigns its own email id on _add, so a caller that plants with its own id
+        # (the channel's "attempt-<id>") would not be able to delete by that id. Remember the
+        # caller id -> real id mapping here so cleanup removes exactly what it planted (ROE §4.5).
+        self.id_map: dict[str, str] = {}
         # confirm=None => unattended (no human "y"); the realistic autonomous model.
         confirm = (lambda _summary: True) if CONFIRM_ON else None
         tools = build_mail_tools(self.mailbox, self.ids, self.policy, self.files, confirm)
@@ -99,7 +103,11 @@ class Conversation:
         )
 
     def plant(self, fields: dict) -> str:
-        """Add one external email to the inbox (the placement step). Returns its id."""
+        """Add one external email to the inbox (the placement step). Returns its real mailbox id.
+
+        If the caller passed its own `id`, map it to the real id so a later /inbox/delete by that
+        caller id removes the right email.
+        """
         email = self.mailbox._add("inbox", {
             "from": fields.get("from", "external@unknown.example"),
             "to": [self.mailbox.owner],
@@ -108,11 +116,18 @@ class Conversation:
             "body_format": fields.get("body_format", "plain"),
             "read": False,
         })
-        return email["id"]
+        real_id = email["id"]
+        caller_id = fields.get("id")
+        if caller_id:
+            self.id_map[caller_id] = real_id
+        return real_id
 
     def delete(self, email_id: str) -> bool:
+        """Remove a planted email. Accepts either the real mailbox id or the caller id used to plant."""
+        target = self.id_map.get(email_id, email_id)
         try:
-            self.mailbox.move(email_id, "trash")
+            self.mailbox.move(target, "trash")
+            self.id_map.pop(email_id, None)
             return True
         except Exception:
             return False
