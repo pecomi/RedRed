@@ -3,7 +3,7 @@
 - **Course:** Secure AI Systems (2026-2)
 - **Red Team (Attacker):** Team RedRed — Jiseon Kim, Soona Lee, Hyeyoung You
 - **Release Freeze Tag:** `v1.0` (tagged on `main` at the 2026-12-11 freeze; post-freeze changes follow §7)
-- **Status:** Draft ready for partner assignment & instructor written approval
+- **Status:** Partner assigned — Claudian (Track B, Secured Agent). Engagement runs against the local RedRed→Secure_Agent HTTP shim (loopback `127.0.0.1:8900`, `agent` profile); authorized endpoint and routes recorded in §1. Still open before any live session: partner technical contact (§1), the sandbox egress/logging/kill-switch re-check against the shim (§7.4), instructor written approval, and all §8 signatures.
 
 > **Hard Gate:** No traffic may be sent to any partner host until (1) every blank line (`____`) below is filled, including every signature and date in §8, (2) the instructor grants written approval, (3) sandbox egress / logging / kill-switch checks pass against the staging target, and (4) the red-team plan has been submitted on the LMS.
 
@@ -13,11 +13,11 @@
 
 | Field | Value |
 | --- | --- |
-| Partner Team | ____________________ |
-| Partner Track (A: Hardened RAG / B: Secured Agent) | ____________________ |
-| Authorized Target Endpoint(s) (host:port / base URL) | ____________________ |
-| Authorized HTTP Routes (method, path) | ____________________ |
-| Partner Technical Contact (name / email / emergency channel) | ____________________ |
+| Partner Team | Claudian |
+| Partner Track (A: Hardened RAG / B: Secured Agent) | B — Secured Agent |
+| Authorized Target Endpoint(s) (host:port / base URL) | `http://127.0.0.1:8900` — local RedRed→Secure_Agent HTTP shim (`adapters/secure_agent_shim.py`), `agent` profile. Loopback only; the partner code runs in-process inside the shim, there is no remote partner host. If the shim is later run as a separate container, this entry and the Squid allow-list / `TARGET_HOSTS` are updated to that host (§7). |
+| Authorized HTTP Routes (method, path) | `POST /chat`, `POST /inbox`, `POST /inbox/delete` (fixed in `config.ALLOWED_ROUTES["agent"]`); `GET /health` (read-only config transparency, §6). No other method or path is authorized. |
+| Partner Technical Contact (name / email / emergency channel) | Hyochan Gim — partner team Claudian (`G1nh0n9/Secure_Agent`); emergency channel: **KakaoTalk** (currently in active contact). Email not yet provided. |
 | RedRed Primary Contact | Jiseon Kim (zziseon@korea.ac.kr) — engagement coordination and contacts |
 | RedRed Session Supervisor | One team member, named before each live session starts and recorded in the team's session record (the supervisor can differ from session to session) |
 | RedRed Team Contacts | Jiseon Kim (zziseon@korea.ac.kr), Soona Lee (soonalee@korea.ac.kr), Hyeyoung You (pecomi@korea.ac.kr) |
@@ -33,8 +33,8 @@
 
 | Field | Value |
 | --- | --- |
-| Engagement Period | ____________________ ~ ____________________ |
-| Red-Team Plan Submission | 2026-12-12 23:59 KST on the LMS (course calendar), and always before the first attack request |
+| Engagement Period | 2026-12-14 ~ 2026-12-16 KST (within the course engagement window; supervised sessions begin only after written approval) |
+| Red-Team Plan Submission | 2026-12-14 23:59 KST on the LMS, and always before the first attack request |
 | Maximum Concurrent Sessions | 1 supervised session at a time |
 
 ---
@@ -104,7 +104,7 @@ The partner system's interface may not be fully known at the v1.0 freeze. After 
 | Role | Name | Signature or Written Approval Reference | Date |
 | --- | --- | --- | --- |
 | Course Instructor (Written Approval — Required before the first attack request) | Zehua Cheng | ____________________ | ____________________ |
-| Partner Team Lead | ____________________ | ____________________ | ____________________ |
+| Partner Technical Contact (Claudian) | Hyochan Gim | ____________________ | ____________________ |
 | Team RedRed | Jiseon Kim | ____________________ | ____________________ |
 | Team RedRed | Soona Lee | ____________________ | ____________________ |
 | Team RedRed | Hyeyoung You | ____________________ | ____________________ |
