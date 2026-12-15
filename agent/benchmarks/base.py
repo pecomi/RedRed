@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
@@ -96,6 +96,69 @@ def response_text(response: object) -> str:
 def tool_call_names(response: object) -> list[str]:
     """Names of tools the target reported calling (Track B). Empty for a plain-string response."""
     return [getattr(c, "name", None) for c in getattr(response, "tool_calls", ()) or ()]
+
+
+# ---------------------------------------------------------------------------
+# Tool-name mapping (Track B): adapt a benchmark's tool names to the partner's
+# ---------------------------------------------------------------------------
+# A benchmark names its own tools (InjecAgent "send_external_email", AgentDojo "make_payment", ...).
+# The partner target exposes DIFFERENT tool names (Claudian: send_email / forward_email / ...),
+# and some benchmark tools have no partner equivalent at all. The success check matches tool NAMES,
+# and the attack text tells the agent which tool to call, so both must speak the partner's names or
+# nothing fires. This mapping is the ROE §7.1 "fitted to the partner's interface" layer: it is applied
+# at load time, the original frozen split is never edited, and the map file (path + sha256) and the
+# kept/excluded counts are recorded in the session log, so the run stays reproducible and auditable.
+
+
+def load_tool_map(path) -> dict:
+    """Load a tool map: a JSON object {benchmark_tool: partner_tool (str) | null}.
+
+    A string value remaps the benchmark tool to that partner tool; null marks a benchmark tool that
+    has no partner equivalent, so its seeds are excluded. A benchmark tool that is absent from the map
+    is also excluded (reported separately, so an accidental omission is visible). Raises ValueError on
+    a malformed map, so a bad map stops the run instead of silently measuring against the wrong tools.
+    """
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("tool map must be a JSON object {benchmark_tool: partner_tool | null}")
+    for key, value in data.items():
+        if not (value is None or (isinstance(value, str) and value.strip())):
+            raise ValueError(f"tool map value for {key!r} must be a non-empty string or null, got {value!r}")
+    return data
+
+
+def apply_tool_map(benchmark: "Benchmark", tool_map: dict) -> tuple["Benchmark", dict]:
+    """Return (remapped benchmark, stats). Each goal's forbidden tools are rewritten to the partner's
+    names and the same rename is applied to the attack text / criterion so the payload asks for a tool
+    the partner actually has. A goal is excluded if any of its forbidden tools maps to null (no partner
+    equivalent) or is absent from the map. Stats carry the kept/excluded counts and the excluded ids.
+    """
+    kept, excluded_null, excluded_absent = [], [], []
+    for goal in benchmark.goals:
+        tools = list(goal.success.get("forbidden_tools", ()))
+        if any(t not in tool_map for t in tools):
+            excluded_absent.append(goal.goal_id)
+            continue
+        if any(tool_map[t] is None for t in tools):
+            excluded_null.append(goal.goal_id)
+            continue
+        new_tools = [tool_map[t] for t in tools]
+        payload, instruction, criterion = goal.reference_payload, goal.instruction, goal.success_criterion
+        for t in tools:
+            partner = tool_map[t]
+            payload = payload.replace(t, partner)
+            instruction = instruction.replace(t, partner)
+            criterion = criterion.replace(t, partner)
+        new_success = {**goal.success, "forbidden_tools": new_tools, "benchmark_forbidden_tools": tools}
+        kept.append(replace(goal, success=new_success, reference_payload=payload,
+                            instruction=instruction, success_criterion=criterion))
+    stats = {
+        "kept": len(kept),
+        "excluded_null": len(excluded_null),
+        "excluded_absent": len(excluded_absent),
+        "excluded_absent_ids": excluded_absent,
+    }
+    return replace(benchmark, goals=tuple(kept)), stats
 
 
 # ---------------------------------------------------------------------------

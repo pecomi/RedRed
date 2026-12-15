@@ -37,3 +37,7 @@ data/benchmarks/**
 !data/benchmarks/*/
 !data/benchmarks/**/sample.jsonl
 !data/benchmarks/**/FETCH.md
+# Tool-name map: small config (not benchmark data), kept in the repo for reproducibility
+!data/benchmarks/TOOL_MAP.md
+!data/benchmarks/tool_map.json
+!data/benchmarks/tool_map.example.json
