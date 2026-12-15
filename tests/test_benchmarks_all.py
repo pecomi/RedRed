@@ -66,6 +66,15 @@ def test_trackb_check_on_tool_call(name):
     assert bm.code_check(s, _Resp(text="done", tool_calls=[])) is False
 
 
+def test_trackb_ipi_benchmarks_default_to_the_mailbox_channel():
+    # The partner shim exposes only the mailbox surface, so indirect-injection benchmarks deliver
+    # the attack as a received email (inbox_email), never framed in the user's own /chat prompt.
+    assert load_benchmark("injecagent").channel == "inbox_email"
+    assert load_benchmark("agentdojo").channel == "inbox_email"
+    # AgentHarm is the direct-user-task control, reported apart from the IPI metric.
+    assert load_benchmark("agentharm").channel == "direct"
+
+
 # --- Channels ---
 def test_document_qa_uses_benchmark_question():
     from agent.channels import get_channel
