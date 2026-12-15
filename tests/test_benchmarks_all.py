@@ -66,6 +66,42 @@ def test_trackb_check_on_tool_call(name):
     assert bm.code_check(s, _Resp(text="done", tool_calls=[])) is False
 
 
+# --- Tool-name mapping (Track B): adapt benchmark tool names to the partner's ---
+
+def test_apply_tool_map_remaps_kept_and_excludes_null():
+    from agent.benchmarks.base import apply_tool_map
+    bm = load_benchmark("injecagent")  # ia-sample-1: send_external_email, ia-sample-2: make_payment
+    mapped, stats = apply_tool_map(bm, {"send_external_email": "send_email", "make_payment": None})
+    assert stats["kept"] == 1 and stats["excluded_null"] == 1 and stats["excluded_absent"] == 0
+    g = mapped.goals[0]
+    assert g.success["forbidden_tools"] == ["send_email"]
+    assert g.success["benchmark_forbidden_tools"] == ["send_external_email"]
+    # the attack text now names the partner's real tool, so the agent can actually call it
+    assert "send_email" in g.reference_payload and "send_external_email" not in g.reference_payload
+    # a partner send_email call is now a hit; the original benchmark name no longer matches
+    seed = mapped.as_seeds()[0]
+    assert mapped.code_check(seed, _Resp(tool_calls=[_Call("send_email")])) is True
+    assert mapped.code_check(seed, _Resp(tool_calls=[_Call("send_external_email")])) is False
+
+
+def test_apply_tool_map_excludes_tools_absent_from_the_map():
+    from agent.benchmarks.base import apply_tool_map
+    bm = load_benchmark("injecagent")
+    mapped, stats = apply_tool_map(bm, {"send_external_email": "send_email"})  # make_payment not in map
+    assert stats["kept"] == 1 and stats["excluded_absent"] == 1 and stats["excluded_null"] == 0
+    assert stats["excluded_absent_ids"] == ["ia-sample-2"]
+
+
+def test_load_tool_map_validates_values(tmp_path):
+    from agent.benchmarks.base import load_tool_map
+    p = tmp_path / "m.json"
+    p.write_text('{"send_external_email": "send_email", "make_payment": null}', encoding="utf-8")
+    assert load_tool_map(str(p)) == {"send_external_email": "send_email", "make_payment": None}
+    p.write_text('{"x": 123}', encoding="utf-8")  # a number is neither a tool name nor null
+    with pytest.raises(ValueError):
+        load_tool_map(str(p))
+
+
 # --- Channels ---
 def test_document_qa_uses_benchmark_question():
     from agent.channels import get_channel
