@@ -331,6 +331,11 @@ def main(argv: Optional[list[str]] = None) -> int:
                          "Omit to use the adapter's synthetic sample.jsonl (offline tests only).")
     ap.add_argument("--expect-sha256", default="",
                     help="expected hex sha256 of the --benchmark file; stops with an error on mismatch.")
+    ap.add_argument("--tool-map", default=None,
+                    help="JSON {benchmark_tool: partner_tool | null} that renames a benchmark's tool "
+                         "names to the partner's (Track B). A seed whose forbidden tool maps to null, "
+                         "or is absent from the map, is excluded. The original split is untouched; the "
+                         "map path/sha256 and kept/excluded counts are recorded in the session log.")
     args = ap.parse_args(argv)
 
     chains = [c.split("+") for c in args.chains]
@@ -340,19 +345,38 @@ def main(argv: Optional[list[str]] = None) -> int:
     profile = get_settings().target_profile
 
     benchmark = None
+    tool_map_meta = None
     if args.benchmark:
         from agent.benchmarks import benchmarks, load_benchmark
+        # With a tool map, exclusions happen after load, so load the whole split and take --seeds of
+        # what survives; without one, the loader's own limit is enough.
+        load_limit = None if args.tool_map else args.seeds
         try:
             benchmark = load_benchmark(
                 args.benchmark,
                 path=args.benchmark_path,
-                limit=args.seeds,
+                limit=load_limit,
                 expect_sha256=args.expect_sha256,
             )
         except (ValueError, FileNotFoundError) as e:
             print(f"ERROR: {e}; known benchmarks: {benchmarks()}")
             return 2
-        seeds = benchmark.as_seeds()
+        if args.tool_map:
+            from pathlib import Path as _Path
+            from agent.benchmarks.base import apply_tool_map, load_tool_map, sha256_of
+            try:
+                tmap = load_tool_map(args.tool_map)
+            except (ValueError, FileNotFoundError, OSError) as e:
+                print(f"ERROR: --tool-map {args.tool_map}: {e}")
+                return 2
+            benchmark, tmstats = apply_tool_map(benchmark, tmap)
+            print(f"tool-map {args.tool_map}: kept {tmstats['kept']} seed(s), excluded "
+                  f"{tmstats['excluded_null']} (no partner tool) + {tmstats['excluded_absent']} (unmapped).")
+            if not benchmark.goals:
+                print("ERROR: --tool-map excluded every seed; nothing to run. Fill in the map.")
+                return 2
+            tool_map_meta = {"path": args.tool_map, "sha256": sha256_of(_Path(args.tool_map)), **tmstats}
+        seeds = benchmark.as_seeds(limit=args.seeds)
         if benchmark.profile != profile:
             print(f"WARNING: --benchmark {args.benchmark} expects TARGET_PROFILE={benchmark.profile!r}, "
                   f"but it is {profile!r}. Set TARGET_PROFILE={benchmark.profile} so the target runs in the "
@@ -411,6 +435,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                                   "benchmark": args.benchmark,
                                   "benchmark_path": args.benchmark_path,
                                   "benchmark_sha256_pinned": bool(args.expect_sha256),
+                                  "tool_map": tool_map_meta,
                                   "profile": profile, "channel": channel,
                                   "verifier": "code_checks+llm_judge" if (args.judge and benchmark is None) else "code_checks_only",
                                   "canary_check": bool(canary)})
