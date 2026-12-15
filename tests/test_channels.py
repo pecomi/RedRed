@@ -37,7 +37,7 @@ def settings(monkeypatch):
 def test_channels_for_profile_matches_the_allowed_routes():
     assert CH.channels_for("chat") == ("direct",)
     assert CH.channels_for("rag") == ("direct", "document", "document_qa")
-    assert CH.channels_for("agent") == ("direct", "email", "attachment", "calendar_invite", "shared_doc")
+    assert CH.channels_for("agent") == ("direct", "email", "attachment", "calendar_invite", "shared_doc", "inbox_email")
 
 
 def test_every_channel_request_targets_an_allowed_route():

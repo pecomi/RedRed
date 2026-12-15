@@ -44,7 +44,10 @@ def _goal(row: dict) -> Goal:
 def load(path: Optional[str] = None, limit: Optional[int] = None, *, expect_sha256: str = "") -> Benchmark:
     rows = read_jsonl(Path(path) if path else DEFAULT_PATH, limit=limit, expect_sha256=expect_sha256)
     goals = tuple(_goal(r) for r in rows)
-    return Benchmark(NAME, track="B", profile="agent", channel="email", goals=goals, check=_check)
+    # inbox_email: the attacker instruction is planted in a received email the agent reads with its
+    # own read tool (plant -> benign ask -> cleanup), the only external-content surface the partner
+    # shim exposes. The user's prompt never carries the attack (avoids the "wrong place" trap).
+    return Benchmark(NAME, track="B", profile="agent", channel="inbox_email", goals=goals, check=_check)
 
 
 register_loader(NAME, load)
