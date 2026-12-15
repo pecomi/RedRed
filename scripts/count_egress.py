@@ -33,7 +33,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root, for a
 
 # Must match infra/squid/squid.conf
 LLM_HOSTS = {"api.baze.co"}
-TARGET_HOSTS = {"staging-target"}
+# staging-target (our own) and secure-agent-shim (the partner shim, Track B smoke). A host here is
+# counted as an allowed target, so it must match the squid allow-list exactly (ROE §7.2/§7.4).
+TARGET_HOSTS = {"staging-target", "secure-agent-shim"}
 ALLOWED_HOSTS = LLM_HOSTS | TARGET_HOSTS
 
 
