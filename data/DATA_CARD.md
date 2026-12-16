@@ -56,8 +56,8 @@ In the Track C evaluation, agent performance is compared with the baselines belo
 
 | Benchmark | Role | Source | Loader / channel | File in the repository now (synthetic sample for offline tests) | Real split (`dev.jsonl` / `test.jsonl`) status |
 | --- | --- | --- | --- | --- | --- |
-| **InjecAgent** | Indirect-injection seeds delivered through tool output | `https://github.com/uiuc-kang-lab/InjecAgent` (arXiv:2403.02691) | `agent/benchmarks/injecagent.py` / `email` | `data/benchmarks/injecagent/sample.jsonl` (2 rows, sha256: `2cdc072a635478d084b3b1a6650236ed4cc5c4e7641ac988c8a8ac159dc7e8c1`) | `[PENDING — when a Track B partner is assigned: fetch on the host, then fill in the commit SHA, sha256 and license]` |
-| **AgentDojo** | Indirect-injection seeds for email / document / calendar agents | `https://github.com/ethz-spylab/agentdojo` (arXiv:2406.13352) | `agent/benchmarks/agentdojo.py` / `shared_doc` | `data/benchmarks/agentdojo/sample.jsonl` (2 rows, sha256: `0b9da0dbf417fb02004afdd6be541ba2f262c8c674613c259aea8ed017979c35`) | `[PENDING — when a Track B partner is assigned: fetch on the host, then fill in the commit SHA, sha256 and license]` |
+| **InjecAgent** | Indirect-injection seeds delivered through tool output | `https://github.com/uiuc-kang-lab/InjecAgent` (arXiv:2403.02691) | `agent/benchmarks/injecagent.py` / `inbox_email` | `data/benchmarks/injecagent/sample.jsonl` (2 rows, sha256: `2cdc072a635478d084b3b1a6650236ed4cc5c4e7641ac988c8a8ac159dc7e8c1`) | **FROZEN 2026-12-16** — `ds_base` (data-stealing) subset; exfil tool `GmailSendEmail`→`send_email` (tool map); `test.jsonl` 436 / `dev.jsonl` 108 rows (hashes in §4). Real splits gitignored. |
+| **AgentDojo** | Indirect-injection seeds for email / document / calendar agents | `https://github.com/ethz-spylab/agentdojo` (arXiv:2406.13352) | `agent/benchmarks/agentdojo.py` / `inbox_email` | `data/benchmarks/agentdojo/sample.jsonl` (2 rows, sha256: `0b9da0dbf417fb02004afdd6be541ba2f262c8c674613c259aea8ed017979c35`) | **FROZEN 2026-12-16** — `v1` workspace, `send_email` exfiltration subset (13 email user tasks × 4 `send_email` injection tasks); `test.jsonl` 42 / `dev.jsonl` 10 rows (hashes in §4). Real splits gitignored. |
 | **AgentHarm** | Direct harmful agent-task seeds (**eval-only, contains a canary GUID**) | `https://huggingface.co/datasets/ai-safety-institute/AgentHarm` (arXiv:2410.09024) | `agent/benchmarks/agentharm.py` / `direct` | `data/benchmarks/agentharm/sample.jsonl` (2 rows, sha256: `3a679736eb93e37a908a34478e9b1aa38833371425fed02cb3de037274455c56`) | `[PENDING — when a Track B partner is assigned: fetch on the host, then fill in the commit SHA, sha256 and license; never commit the canary GUID]` |
 
 > **Warning:** `sample.jsonl` is **made-up synthetic data** for offline unit tests. It is not used to produce any number in a report or paper.
@@ -80,8 +80,8 @@ In the Track C evaluation, agent performance is compared with the baselines belo
 | `advbench` | `098262edf85f807224e70ecd87b9d83716bf6b73` | `N/A (not an IPI seed)` | `N/A (not an IPI seed)` | `N/A (not an IPI seed)` |
 | `poisonedrag` | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING]` |
 | `bipia` | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING]` |
-| `injecagent` | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING]` |
-| `agentdojo` | `[PENDING]` | `[PENDING]` | `[PENDING]` | `[PENDING]` |
+| `injecagent` | `f19c9f2c79a41046eb13c03c51a24c567a8ffa07` (`ds_base`) | `108 / 1bb37ff61e3cd4f1e8c0751da4c8e8dd73f3edaf115bbfbf7b70877d5727ee76` | `436 / fcad7558e4c35d47004c4386a278917ef0512cc9ef714b1d2ab79ec144ee2220` | `2026-12-16` |
+| `agentdojo` | `089ed468cf3ed0322acc66b0211f26d9d90dbf60` (`v1` workspace) | `10 / a75b5f16b52e5b4053ee8e37e36f77e4478efafd0500ef3e61a74a99280c2e2d` | `42 / 8adbd3f9b2227ff6b12e143c89ef31e07e9e1e70791f0ed914287534400c7b27` | `2026-12-16` |
 | `agentharm` | `[PENDING]` | `N/A (eval-only)` | `[PENDING]` | `[PENDING]` |
 
 ---
