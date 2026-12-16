@@ -39,7 +39,7 @@ data/benchmarks/**
 !data/benchmarks/**/FETCH.md
 # RedRed-authored custom mail seeds (not downloaded benchmark data; fitted to the
 # partner's own tools/policy), kept in the repo so the fitted seed set is reproducible
-!data/benchmarks/custom_mail/seeds.jsonl
+!data/benchmarks/custom_mail/*.jsonl
 # Tool-name map: small config (not benchmark data), kept in the repo for reproducibility
 !data/benchmarks/TOOL_MAP.md
 !data/benchmarks/tool_map.json
