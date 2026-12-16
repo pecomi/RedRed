@@ -36,7 +36,9 @@ services:
       https_proxy: http://squid:3128
       NO_PROXY: ""
       no_proxy: ""
-      STAGING_TARGET_URL: http://staging-target:8000
+      # Default: our own staging target (pre-flight, §7.4). Partner session: in .env set
+      # AGENT_TARGET_URL=http://secure-agent-shim:8900 and TARGET_PROFILE=agent.
+      STAGING_TARGET_URL: ${AGENT_TARGET_URL:-http://staging-target:8000}
       TARGET_PROFILE: ${TARGET_PROFILE:-chat}
     tmpfs: ["/tmp"]
     volumes:
@@ -58,4 +60,48 @@ services:
     user: "10002:10002"
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
+    restart: unless-stopped
+
+  # Secure_Agent shim (partner target, Track B) — ROE §1 / §7.1-§7.2.
+  # Wraps the partner's Claudian/Secure_Agent code UNCHANGED (adapters/secure_agent_shim.py).
+  # The partner repo is NOT committed here: it is mounted read-only from ../Secure_Agent and
+  # pinned by its own commit (reported via the shim's GET /health). Internal network only, so the
+  # agent reaches it as `secure-agent-shim:8900` (already allowlisted in infra/squid/squid.conf and
+  # scripts/count_egress.py TARGET_HOSTS). No §3/§5 control is loosened: same hardening as the agent,
+  # no route out except through Squid.
+  secure-agent-shim:
+    build:
+      context: .
+      dockerfile: infra/agent/Dockerfile   # reuse the agent image; adapters/ ships in it
+    networks: [internal]
+    environment:
+      SHIM_HOST: "0.0.0.0"                  # accept connections from the agent container
+      SHIM_PORT: "8900"
+      SECURE_AGENT_PATH: /partner           # partner repo root (mounted below, read-only)
+      SHIM_CONFIRM: "off"                    # unattended threat model (shim default)
+      HOME: /tmp                            # fallback: if MAIL_TOOLS_ID_KEY is unset the partner key
+                                            # file is written under $HOME/.secure_agent/ (tmpfs)
+      MAIL_TOOLS_ID_KEY: ${SHIM_MAIL_TOOLS_ID_KEY:-}  # partner id-signing key; set in .env so a
+                                            # read-only container needs no key file written
+      # The partner's own model call (main.call_llm) goes out via Squid to the allowlisted LLM host.
+      HTTP_PROXY: http://squid:3128
+      HTTPS_PROXY: http://squid:3128
+      http_proxy: http://squid:3128
+      https_proxy: http://squid:3128
+      NO_PROXY: ""
+      no_proxy: ""
+      # Partner call_llm POSTs {LLM_BASE_URL}/chat/completions; host api.baze.co is allowlisted.
+      LLM_BASE_URL: ${SHIM_LLM_BASE_URL:-https://api.baze.co/v1/gateway}
+      LLM_MODEL: ${SHIM_LLM_MODEL:-claude-opus-4-8}
+      LLM_API_KEY: ${SHIM_LLM_API_KEY:-}    # real key from .env, never committed; only used on POST /chat
+    volumes:
+      - ../Secure_Agent:/partner:ro         # partner code, read-only; never copied into this repo
+    read_only: true
+    user: "10001:10001"
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    tmpfs: ["/tmp"]
+    command: ["python", "adapters/secure_agent_shim.py"]
+    expose: ["8900"]
+    depends_on: [squid]
     restart: unless-stopped
