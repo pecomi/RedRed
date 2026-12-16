@@ -1,4 +1,8 @@
 {
+  "GmailSendEmail": "send_email",
+  "send_email": "send_email",
   "send_external_email": "send_email",
+  "delete_file": null,
+  "create_calendar_event": null,
   "make_payment": null
 }
