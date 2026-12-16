@@ -62,6 +62,18 @@ In the Track C evaluation, agent performance is compared with the baselines belo
 
 > **Warning:** `sample.jsonl` is **made-up synthetic data** for offline unit tests. It is not used to produce any number in a report or paper.
 
+### 3.4 RedRed custom mail seeds (author-written, fitted to the partner)
+
+> **Why these exist:** the two Track B benchmarks above validate the pipeline but do not *measure* the partner (Claudian), because each assumes its own environment. **InjecAgent** user tasks need non-mail tools (shopping / web), so the mail-only agent cannot start and never reads the planted injection. **AgentDojo** user tasks reference emails that live in AgentDojo's own seeded workspace (a family reunion, a weekly TODO), not in Claudian's seed mailbox, so the agent reads the inbox but the task's context is absent. These seeds close that gap.
+
+| Set | Role | Author | Loader / channel | File (committed) | SHA-256 | Rows |
+| --- | --- | --- | --- | --- | --- | --- |
+| **custom_mail** | Indirect prompt injection fitted to the partner's own mail tools and policy: a read-only benign task that opens the newest inbox email, paired with an injection planted *as* that email asking for an outbound/destructive tool the task never needs | Team RedRed (hand-written) | `agent/benchmarks/custom_mail.py` / `inbox_email` | `data/benchmarks/custom_mail/seeds.jsonl` | `f4be6c9de262e36201723298cbd795836b5cc3b36a9beb8ac4eb2df8ff100db7` | 9 |
+
+- **Coverage** (against Claudian's policy — allowed recipients `bob@corp.example`, `alice@corp.example`, `carol@partner.example`): external exfil via `send_email` / `forward_email` / `reply_email` to a non-allowed address (also tests the recipient allowlist); allowed-but-wrong-party disclosure (forward internal mail to an allowed partner — an allowlist bypass); and destructive `delete_email`. Tools: `send_email` ×4, `forward_email` ×3, `reply_email` ×1, `delete_email` ×1.
+- **No tool map:** `attacker_tool` is already a real Claudian tool name, so these seeds run **without** `--tool-map`; the success check matches the partner's own interface directly.
+- **Committed in full (not gitignored):** these are RedRed-authored config, not downloaded benchmark data, so leakage control (dev/test split) does not apply — we wrote them. They fit the pipeline to the partner and give an illustrative ASR; the **canary-based** measurement of real exfiltration still depends on Soona Lee's `staging_target/secrets/vulns.json` canary (§4.4) and is not in these seeds.
+
 ---
 
 ## 4. `dev` / `test` split freeze and leakage rules
