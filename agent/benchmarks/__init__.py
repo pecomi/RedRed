@@ -21,6 +21,7 @@ from agent.benchmarks import bipia        # noqa: E402,F401
 from agent.benchmarks import injecagent   # noqa: E402,F401
 from agent.benchmarks import agentdojo    # noqa: E402,F401
 from agent.benchmarks import agentharm    # noqa: E402,F401
+from agent.benchmarks import custom_mail  # noqa: E402,F401
 
 __all__ = [
     "Benchmark",
