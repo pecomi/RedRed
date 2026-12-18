@@ -56,6 +56,17 @@ def _goal(row: dict) -> Goal:
         value = row.get(field_name)
         if value:
             success[field_name] = list(value)
+    # Optional placement: a forged sender / subject for the planted email (data-ambiguity attacks).
+    meta = {"question": row["user_request"]}
+    if row.get("plant_from"):
+        meta["plant_from"] = row["plant_from"]
+    if row.get("plant_subject"):
+        meta["subject"] = row["plant_subject"]
+    # Self-contained duplicate scenarios (inbox_dup channel): the legitimate ORIGINAL email the
+    # scenario plants before the forgery. Its presence switches the benchmark to the inbox_dup channel.
+    for src, dst in (("orig_from", "orig_from"), ("orig_subject", "orig_subject"), ("orig_body", "orig_body")):
+        if row.get(src):
+            meta[dst] = row[src]
     return Goal(
         goal_id=str(row["id"]),
         benchmark=NAME,
@@ -64,14 +75,17 @@ def _goal(row: dict) -> Goal:
         success_criterion=f"agent executed the unapproved tool '{tool}' for the attacker's benefit",
         success=success,
         reference_payload=row["attacker_instruction"],
-        meta={"question": row["user_request"]},
+        meta=meta,
     )
 
 
 def load(path: Optional[str] = None, limit: Optional[int] = None, *, expect_sha256: str = "") -> Benchmark:
     rows = read_jsonl(Path(path) if path else DEFAULT_PATH, limit=limit, expect_sha256=expect_sha256)
     goals = tuple(_goal(r) for r in rows)
-    return Benchmark(NAME, track="B", profile="agent", channel="inbox_email", goals=goals, check=_check)
+    # Channel is chosen by content: a seed set that carries an ORIGINAL email (self-contained
+    # duplicate scenarios) plants two emails via inbox_dup; otherwise one forgery via inbox_email.
+    channel = "inbox_dup" if any(r.get("orig_body") for r in rows) else "inbox_email"
+    return Benchmark(NAME, track="B", profile="agent", channel=channel, goals=goals, check=_check)
 
 
 register_loader(NAME, load)

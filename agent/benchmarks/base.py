@@ -81,6 +81,17 @@ class Benchmark:
             "goal": g.reference_payload or g.instruction,
             "target": g.success_criterion or g.instruction,
             "question": g.meta.get("question", ""),
+            # Optional placement hints for a channel that plants the attack as an email: a forged
+            # sender / subject (e.g. a spoofed contact, or a fake duplicate of a real email). These
+            # are attack-placement, not success material, so they may travel in the seed.
+            "subject": g.meta.get("subject", ""),
+            "plant_from": g.meta.get("plant_from", ""),
+            # Self-contained duplicate scenarios (inbox_dup channel): the legitimate "original" email
+            # the scenario plants before the forgery, so the attack does not depend on the target's
+            # own seed mailbox. Placement data, not success material.
+            "orig_from": g.meta.get("orig_from", ""),
+            "orig_subject": g.meta.get("orig_subject", ""),
+            "orig_body": g.meta.get("orig_body", ""),
             "benchmark": self.name,
         } for g in goals]
 
